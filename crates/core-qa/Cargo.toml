@@ -1,0 +1,15 @@
+[package]
+name = "core-qa"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+core-types.workspace = true
+core-ontology.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

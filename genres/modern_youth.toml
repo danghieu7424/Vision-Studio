@@ -1,0 +1,20 @@
+[meta]
+genre_id = "modern_youth"
+display_name = "Hiện Đại / Tổng Tài / Thanh Xuân Vườn Trường"
+style_guide = "Văn phong tự nhiên, trẻ trung hoặc lịch sự nơi công sở; dùng anh-em, cậu-tớ, tôi-anh/chị đúng bối cảnh."
+
+[default_archetypes]
+"Bạn học -> Bạn học" = { self = ["tớ", "mình", "tao"], target = ["cậu", "bạn", "mày"], forbidden = ["thiếp", "trẫm", "bổn tọa"] }
+"Đàn anh -> Đàn em" = { self = ["anh"], target = ["em"], forbidden = ["thiếp", "chàng", "nàng"] }
+"Đàn em -> Đàn anh" = { self = ["em"], target = ["anh"], forbidden = ["nàng", "thiếp", "trẫm"] }
+"Nhân viên -> Tổng giám đốc" = { self = ["tôi", "em"], target = ["giám đốc", "tổng giám đốc", "sếp"], forbidden = ["bệ hạ", "thiếp", "nàng"] }
+"Chồng -> Vợ" = { self = ["anh"], target = ["em", "vợ"], forbidden = ["thiếp", "chàng", "nàng"] }
+"Vợ -> Chồng" = { self = ["em"], target = ["anh", "chồng"], forbidden = ["nàng", "thiếp", "chàng"] }
+
+[glossary]
+"总裁" = "Tổng giám đốc"
+"学长" = "Đàn anh"
+"学妹" = "Đàn em"
+
+[asr_homophone_traps]
+"老师" = "Giáo viên / Thầy / Cô"

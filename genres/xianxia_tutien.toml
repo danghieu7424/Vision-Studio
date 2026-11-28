@@ -1,0 +1,32 @@
+[meta]
+genre_id = "xianxia_tutien"
+display_name = "Tiên Hiệp / Tu Chân / Huyền Huyễn"
+style_guide = "Văn phong cổ trang huyền ảo, ưu tiên giữ từ Hán Việt cho cảnh giới, pháp bảo, tông môn và danh xưng."
+
+[default_archetypes]
+"Sư phụ -> Đồ đệ" = { self = ["vi sư", "ta", "bản tọa"], target = ["đồ nhi", "con", "ngươi"], forbidden = ["sư tôn", "đệ tử", "thiếp"] }
+"Đồ đệ -> Sư phụ" = { self = ["đệ tử", "đồ nhi", "con"], target = ["sư phụ", "sư tôn", "người"], forbidden = ["vi sư", "đồ nhi"] }
+"Sư huynh -> Sư đệ" = { self = ["sư huynh", "ta"], target = ["sư đệ", "đệ", "ngươi"], forbidden = ["sư đệ", "huynh trưởng"] }
+"Sư đệ -> Sư huynh" = { self = ["sư đệ", "đệ"], target = ["sư huynh", "huynh"], forbidden = ["sư huynh", "đệ"] }
+"Phu quân -> Nương tử" = { self = ["ta", "phu quân"], target = ["nàng", "nương tử", "phu nhân"], forbidden = ["thiếp", "chàng", "quan nhân"] }
+"Nương tử -> Phu quân" = { self = ["thiếp", "ta"], target = ["chàng", "phu quân", "quan nhân"], forbidden = ["nàng", "nương tử", "phu nhân"] }
+"Tu sĩ ngang hàng -> Tu sĩ ngang hàng" = { self = ["tại hạ", "bổn tọa", "ta"], target = ["đạo hữu", "các hạ", "ngươi"], forbidden = ["thiếp", "trẫm"] }
+"Đám đông -> Bề trên" = { self = ["chúng đệ tử", "thuộc hạ", "chúng ta"], target = ["sư tôn", "tông chủ", "đại nhân", "tiền bối"], forbidden = ["thiếp", "nàng"] }
+"Hệ thống -> Ký chủ" = { self = ["hệ thống", "bổn hệ thống"], target = ["ký chủ", "ngươi"], forbidden = ["thiếp", "chàng", "nàng"] }
+
+[glossary]
+"筑基" = "Trúc Cơ"
+"金丹" = "Kim Đan"
+"元婴" = "Nguyên Anh"
+"化神" = "Hóa Thần"
+"大帝" = "Đại Đế"
+"女帝" = "Nữ Đế"
+"魔帝" = "Ma Đế"
+"道友" = "Đạo hữu"
+"系统" = "Hệ thống"
+"宿主" = "Ký chủ"
+"修为" = "Tu vi"
+
+[asr_homophone_traps]
+"简单" = "金丹 (Kim Đan - nếu ngữ cảnh đang tu luyện/đột phá)"
+"原因" = "元婴 (Nguyên Anh - nếu ngữ cảnh nhắc tới cảnh giới)"

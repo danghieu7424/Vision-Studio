@@ -1,0 +1,23 @@
+[meta]
+genre_id = "historical_drama"
+display_name = "Cổ Trang / Cung Đấu / Kiếm Hiệp"
+style_guide = "Văn phong cổ trang trang trọng, phân biệt rõ tôn ti trật tự triều đình, hậu cung và giang hồ."
+
+[default_archetypes]
+"Hoàng đế -> Phi tần" = { self = ["trẫm", "ta"], target = ["ái phi", "nàng"], forbidden = ["thần thiếp", "thiếp", "bệ hạ"] }
+"Phi tần -> Hoàng đế" = { self = ["thần thiếp", "thiếp"], target = ["bệ hạ", "hoàng thượng"], forbidden = ["trẫm", "nàng"] }
+"Thần tử -> Hoàng đế" = { self = ["vi thần", "thần", "hạ thần"], target = ["bệ hạ", "hoàng thượng"], forbidden = ["trẫm", "ngươi"] }
+"Phu quân -> Thê tử" = { self = ["ta", "vi phu"], target = ["nàng", "nương tử", "phu nhân"], forbidden = ["thiếp", "chàng", "quan nhân"] }
+"Thê tử -> Phu quân" = { self = ["thiếp", "nô gia"], target = ["chàng", "phu quân", "tướng công", "quan nhân"], forbidden = ["nàng", "nương tử"] }
+"Đám đông -> Bề trên" = { self = ["thảo dân", "chúng thần", "thuộc hạ"], target = ["bệ hạ", "đại nhân", "lão gia"], forbidden = ["trẫm", "nàng"] }
+
+[glossary]
+"陛下" = "Bệ hạ"
+"臣妾" = "Thần thiếp"
+"娘子" = "Nương tử"
+"官人" = "Quan nhân"
+"公子" = "Công tử"
+"姑娘" = "Cô nương"
+
+[asr_homophone_traps]
+"皇上" = "Hoàng thượng"

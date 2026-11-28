@@ -1,0 +1,13 @@
+{
+  "name": "vision-sub-studio-frontend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/app/main.js --bundle --outfile=dist/app.js --format=esm --minify && sass src/shared/styles/_glassmorphism.scss dist/app.css --style=compressed --no-source-map && node -e \"require('fs').copyFileSync('index.html', 'dist/index.html')\""
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "sass": "^1.86.0"
+  }
+}

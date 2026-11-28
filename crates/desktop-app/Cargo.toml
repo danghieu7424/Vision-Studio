@@ -1,0 +1,27 @@
+[package]
+name = "desktop-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "vision-sub-studio"
+path = "src/main.rs"
+
+[dependencies]
+core-types.workspace = true
+core-ingestion.workspace = true
+core-perception.workspace = true
+core-ontology.workspace = true
+core-vlm.workspace = true
+core-qa.workspace = true
+tokio.workspace = true
+axum.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rust-embed.workspace = true
+mime_guess.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+open.workspace = true
