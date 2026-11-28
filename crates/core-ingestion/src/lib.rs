@@ -120,12 +120,61 @@ pub fn extract_keyframe(video_path: &Path, timestamp_ms: u64) -> Result<SharedFr
     })
 }
 
-/// Group index-locked cues (`[1..N]`) into `SceneChunk`s of at most `max_chunk_ms` (e.g., 120_000 ms),
-/// aligning splits to detected `scene_cuts_ms` when available.
+/// Extract a cropped bottom-22% subtitle strip (`512px` wide JPEG) at `timestamp_ms`
+/// so multimodal VLMs can read hardcoded Chinese subtitles directly without homophone errors.
+pub fn extract_subtitle_strip(video_path: &Path, timestamp_ms: u64) -> Result<SharedFrame> {
+    let ts_sec = format!("{:.3}", timestamp_ms as f64 / 1000.0);
+    let output = Command::new("ffmpeg")
+        .args(["-ss", &ts_sec, "-i"])
+        .arg(video_path)
+        .args([
+            "-frames:v",
+            "1",
+            "-vf",
+            "crop=iw:ih*0.22:0:ih*0.78,scale=512:-1",
+            "-f",
+            "image2pipe",
+            "-vcodec",
+            "mjpeg",
+            "-q:v",
+            "6",
+            "pipe:1",
+        ])
+        .output()
+        .context("Failed to spawn ffmpeg for subtitle strip extraction")?;
+
+    if !output.status.success() || output.stdout.is_empty() {
+        anyhow::bail!(
+            "ffmpeg subtitle strip extraction failed at {}ms: {}",
+            timestamp_ms,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    Ok(SharedFrame {
+        timestamp_ms,
+        width: 512,
+        height: 112,
+        jpeg_bytes: Arc::from(output.stdout),
+    })
+}
+
+/// Group index-locked cues (`[1..N]`) into `SceneChunk`s of at most `max_chunk_ms` (e.g., 60_000 ms)
+/// and at most `max_cues` cues per chunk, aligning splits to detected `scene_cuts_ms` when available.
 pub fn chunk_cues_into_scenes(
     cues: &[RawSubtitleCue],
     scene_cuts_ms: &[u64],
     max_chunk_ms: u64,
+) -> Vec<SceneChunk> {
+    chunk_cues_into_scenes_with_limit(cues, scene_cuts_ms, max_chunk_ms, 8)
+}
+
+/// Group cues into `SceneChunk`s with explicit `max_chunk_ms` and `max_cues` limits.
+pub fn chunk_cues_into_scenes_with_limit(
+    cues: &[RawSubtitleCue],
+    scene_cuts_ms: &[u64],
+    max_chunk_ms: u64,
+    max_cues: usize,
 ) -> Vec<SceneChunk> {
     if cues.is_empty() {
         return Vec::new();
@@ -144,7 +193,7 @@ pub fn chunk_cues_into_scenes(
         let elapsed = cue.end_ms.saturating_sub(chunk_start_ms);
 
         if !current_cues.is_empty()
-            && (current_cues.len() >= 8
+            && (current_cues.len() >= max_cues.max(1)
                 || elapsed > max_chunk_ms
                 || (crossed_cut && elapsed > 30_000))
         {

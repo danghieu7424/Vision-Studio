@@ -7,3 +7,4 @@ models/
 frontend/node_modules/
 graphify-out/
 node_modules/
+.env

@@ -8,16 +8,16 @@ use axum::{
     routing::{get, post},
 };
 use core_ingestion::{
-    chunk_cues_into_scenes, detect_scene_cuts, extract_audio_16khz_mono, extract_keyframe,
-    probe_duration_ms,
+    chunk_cues_into_scenes_with_limit, detect_scene_cuts, extract_audio_16khz_mono,
+    extract_keyframe, extract_subtitle_strip, probe_duration_ms,
 };
 use core_ontology::{DirectedRelationshipGraph, GenreProfile};
 use core_perception::{enrich_cues_with_audio_dsp, transcribe_wav_with_whisper};
 use core_qa::{export_srt, export_vi_vtt};
 use core_types::{DirectedPronounEdge, FinalSubtitleCue, RawSubtitleCue};
 use core_vlm::{
-    GlossaryFallbackBackend, OllamaVlmBackend, VlmBackend, translate_scene_with_qa,
-    vram_manager::VramOrchestrator,
+    GeminiVlmBackend, GlossaryFallbackBackend, OllamaVlmBackend, OpenAiCompatibleBackend,
+    VlmBackend, translate_scene_with_qa, vram_manager::VramOrchestrator,
 };
 use rust_embed::Embed;
 use serde::{Deserialize, Serialize};
@@ -110,12 +110,59 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BackendKind {
+    Auto,
+    Gemini,
+    OpenAi,
+    Ollama,
+    Fallback,
+}
+
+#[derive(Clone)]
+struct PipelineOptions {
+    backend: BackendKind,
+    model: Option<String>,
+    api_base: Option<String>,
+    rate_limit_ms: u64,
+}
+
+fn load_dotenv_map() -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    let Ok(content) = std::fs::read_to_string(".env") else {
+        return map;
+    };
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if let Some((k, v)) = trimmed.split_once('=') {
+            let key = k.trim().to_string();
+            let val = v.trim().trim_matches('"').trim_matches('\'').to_string();
+            if !key.is_empty() && !val.is_empty() {
+                map.insert(key, val);
+            }
+        }
+    }
+    map
+}
+
+fn get_secret(dotenv: &HashMap<String, String>, key: &str) -> Option<String> {
+    std::env::var(key)
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| dotenv.get(key).cloned())
+}
+
 async fn run_cli_mode(args: &[String]) -> anyhow::Result<()> {
     let mut input_path: Option<PathBuf> = None;
     let mut output_dir: PathBuf = PathBuf::from("output");
     let mut genre_id = String::from("xianxia_tutien");
-    let mut ollama_model: String = String::from("qwen2.5vl:3b");
-    let mut use_fallback = false;
+    let mut backend = BackendKind::Auto;
+    let mut model: Option<String> = None;
+    let mut api_base: Option<String> = None;
+    let mut rate_limit_ms: u64 = 4500;
 
     let mut i = 0;
     while i < args.len() {
@@ -132,12 +179,32 @@ async fn run_cli_mode(args: &[String]) -> anyhow::Result<()> {
                 genre_id = args[i + 1].clone();
                 i += 2;
             }
-            "--ollama-model" if i + 1 < args.len() => {
-                ollama_model = args[i + 1].clone();
+            "--backend" | "-b" if i + 1 < args.len() => {
+                backend = match args[i + 1].to_ascii_lowercase().as_str() {
+                    "gemini" => BackendKind::Gemini,
+                    "openai" => BackendKind::OpenAi,
+                    "ollama" => BackendKind::Ollama,
+                    "fallback" => BackendKind::Fallback,
+                    _ => BackendKind::Auto,
+                };
+                i += 2;
+            }
+            "--model" | "--ollama-model" if i + 1 < args.len() => {
+                model = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--api-base" if i + 1 < args.len() => {
+                api_base = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--rate-limit-ms" if i + 1 < args.len() => {
+                if let Ok(ms) = args[i + 1].parse::<u64>() {
+                    rate_limit_ms = ms;
+                }
                 i += 2;
             }
             "--fallback" => {
-                use_fallback = true;
+                backend = BackendKind::Fallback;
                 i += 1;
             }
             _ => i += 1,
@@ -164,14 +231,15 @@ async fn run_cli_mode(args: &[String]) -> anyhow::Result<()> {
 
     let genre = load_genre_profile(&genre_id)?;
     let graph = DirectedRelationshipGraph::new();
-    let model_opt = if use_fallback {
-        None
-    } else {
-        Some(ollama_model.as_str())
+    let opts = PipelineOptions {
+        backend,
+        model,
+        api_base,
+        rate_limit_ms,
     };
     for video in videos {
         let (vtt_path, srt_path, cues) =
-            process_video_pipeline(&video, &output_dir, &genre, &graph, model_opt).await?;
+            process_video_pipeline(&video, &output_dir, &genre, &graph, &opts).await?;
         tracing::info!(
             "Processed {} -> {} cues | VTT: {} | SRT: {}",
             video.display(),
@@ -196,12 +264,97 @@ fn load_genre_profile(genre_id: &str) -> anyhow::Result<GenreProfile> {
     anyhow::bail!("Genre cartridge '{}' not found", genre_id)
 }
 
+fn build_vlm_backend(
+    opts: &PipelineOptions,
+    genre: &GenreProfile,
+) -> anyhow::Result<(Box<dyn VlmBackend>, String, bool)> {
+    let dotenv = load_dotenv_map();
+    let gemini_key = get_secret(&dotenv, "GEMINI_API_KEY");
+    let openai_key = get_secret(&dotenv, "OPENAI_API_KEY");
+
+    let resolved = match opts.backend {
+        BackendKind::Auto => {
+            if gemini_key.is_some() {
+                BackendKind::Gemini
+            } else if openai_key.is_some() {
+                BackendKind::OpenAi
+            } else {
+                BackendKind::Ollama
+            }
+        }
+        other => other,
+    };
+
+    match resolved {
+        BackendKind::Gemini => {
+            let key = gemini_key.ok_or_else(|| {
+                anyhow::anyhow!("GEMINI_API_KEY not found in environment or .env")
+            })?;
+            let model = opts
+                .model
+                .clone()
+                .or_else(|| get_secret(&dotenv, "GEMINI_MODEL"))
+                .unwrap_or_else(|| "gemini-2.5-flash".to_string());
+            Ok((
+                Box::new(GeminiVlmBackend::new(
+                    key,
+                    model.clone(),
+                    opts.rate_limit_ms,
+                )),
+                model,
+                true,
+            ))
+        }
+        BackendKind::OpenAi => {
+            let key = openai_key.ok_or_else(|| {
+                anyhow::anyhow!("OPENAI_API_KEY not found in environment or .env")
+            })?;
+            let endpoint = opts
+                .api_base
+                .clone()
+                .or_else(|| get_secret(&dotenv, "OPENAI_API_BASE"))
+                .unwrap_or_else(|| "https://api.openai.com/v1".to_string());
+            let model = opts
+                .model
+                .clone()
+                .or_else(|| get_secret(&dotenv, "OPENAI_MODEL"))
+                .unwrap_or_else(|| "gpt-4o-mini".to_string());
+            Ok((
+                Box::new(OpenAiCompatibleBackend::new(
+                    endpoint,
+                    key,
+                    model.clone(),
+                    opts.rate_limit_ms,
+                )),
+                model,
+                true,
+            ))
+        }
+        BackendKind::Ollama | BackendKind::Auto => {
+            let model = opts
+                .model
+                .clone()
+                .unwrap_or_else(|| "qwen2.5vl:3b".to_string());
+            Ok((
+                Box::new(OllamaVlmBackend::new("http://127.0.0.1:11434", &model)),
+                model,
+                false,
+            ))
+        }
+        BackendKind::Fallback => Ok((
+            Box::new(GlossaryFallbackBackend::new(genre.clone())),
+            "glossary-fallback".to_string(),
+            false,
+        )),
+    }
+}
+
 async fn process_video_pipeline(
     video_path: &Path,
     output_dir: &Path,
     genre: &GenreProfile,
     graph: &DirectedRelationshipGraph,
-    ollama_model: Option<&str>,
+    opts: &PipelineOptions,
 ) -> anyhow::Result<(PathBuf, PathBuf, Vec<FinalSubtitleCue>)> {
     std::fs::create_dir_all(output_dir)?;
     let stem = video_path
@@ -220,48 +373,77 @@ async fn process_video_pipeline(
     }
     let scene_cuts = detect_scene_cuts(video_path, 0.35).unwrap_or_default();
 
+    let (backend, vlm_model_name, is_cloud) = build_vlm_backend(opts, genre)?;
     let models_dir = Path::new("models");
     let whisper_model = models_dir.join("ggml-small.bin");
     let orchestrator = VramOrchestrator::new(false);
 
-    let mut raw_cues: Vec<RawSubtitleCue> = orchestrator.run_phase1(models_dir, |_| {
-        tracing::info!(
-            "Running native Whisper ASR ({}) on '{}'",
-            whisper_model.display(),
-            wav_path.display()
-        );
-        transcribe_wav_with_whisper(&wav_path, &whisper_model, "zh")
-    })?;
+    let raw_cues_cache = work_dir.join("raw_cues.json");
+    let mut raw_cues: Vec<RawSubtitleCue> = if raw_cues_cache.exists() {
+        let txt = std::fs::read_to_string(&raw_cues_cache)?;
+        serde_json::from_str(&txt)?
+    } else {
+        let mut cues = orchestrator.run_phase1(models_dir, |_| {
+            tracing::info!(
+                "Running native Whisper ASR ({}) on '{}'",
+                whisper_model.display(),
+                wav_path.display()
+            );
+            transcribe_wav_with_whisper(&wav_path, &whisper_model, "zh")
+        })?;
+        enrich_cues_with_audio_dsp(&wav_path, &mut cues)?;
+        std::fs::write(&raw_cues_cache, serde_json::to_string_pretty(&cues)?)?;
+        cues
+    };
+    tracing::info!("Loaded {} spoken cues", raw_cues.len());
+    let _ = &mut raw_cues;
 
-    tracing::info!("Whisper extracted {} spoken cues", raw_cues.len());
-    enrich_cues_with_audio_dsp(&wav_path, &mut raw_cues)?;
-
-    let mut scenes = chunk_cues_into_scenes(&raw_cues, &scene_cuts, 45_000);
+    let max_cues = if is_cloud { 16 } else { 8 };
+    let mut scenes = chunk_cues_into_scenes_with_limit(&raw_cues, &scene_cuts, 60_000, max_cues);
     for scene in &mut scenes {
         let mid_ms = (scene.start_ms + scene.end_ms) / 2;
         if let Ok(frame) = extract_keyframe(video_path, mid_ms) {
             scene.keyframes.push(frame);
         }
+        if is_cloud {
+            for cue in &scene.cues {
+                let cue_mid = (cue.start_ms + cue.end_ms) / 2;
+                if let Ok(strip) = extract_subtitle_strip(video_path, cue_mid) {
+                    scene.keyframes.push(strip);
+                }
+            }
+        }
     }
 
-    let backend: Box<dyn VlmBackend> = match ollama_model {
-        Some(model) => Box::new(OllamaVlmBackend::new("http://127.0.0.1:11434", model)),
-        None => Box::new(GlossaryFallbackBackend::new(genre.clone())),
-    };
-
     let mut all_final = Vec::new();
-    let vlm_model_name = ollama_model.unwrap_or("glossary-fallback");
-    orchestrator.run_phase2(vlm_model_name, |_| Ok(()))?;
+    orchestrator.run_phase2(&vlm_model_name, |_| Ok(()))?;
 
     for scene in &scenes {
+        let ckpt_path = work_dir.join(format!("scene_{:03}.json", scene.scene_index));
+        if ckpt_path.exists()
+            && let Ok(txt) = std::fs::read_to_string(&ckpt_path)
+            && let Ok(cached) = serde_json::from_str::<Vec<FinalSubtitleCue>>(&txt)
+            && cached.len() == scene.cues.len()
+        {
+            tracing::info!(
+                "[CACHE HIT] Scene {} ({} cues) loaded from checkpoint",
+                scene.scene_index,
+                cached.len()
+            );
+            all_final.extend(cached);
+            continue;
+        }
+
         tracing::info!(
-            "Translating scene {} ({} cues, {} keyframes) via {}",
+            "Translating scene {} ({} cues, {} images) via {} ({})",
             scene.scene_index,
             scene.cues.len(),
             scene.keyframes.len(),
-            backend.name()
+            backend.name(),
+            vlm_model_name
         );
         let translated = translate_scene_with_qa(backend.as_ref(), scene, genre, graph, 2).await?;
+        std::fs::write(&ckpt_path, serde_json::to_string_pretty(&translated)?)?;
         all_final.extend(translated);
     }
 
@@ -337,13 +519,18 @@ async fn start_translation_job(
 
     let graph = state.graph.lock().unwrap().clone();
     let out_dir = PathBuf::from(payload.output_dir.as_deref().unwrap_or("output"));
-    let model = payload.ollama_model.as_deref().or(Some("qwen2.5vl:3b"));
+    let opts = PipelineOptions {
+        backend: BackendKind::Auto,
+        model: payload.ollama_model.clone(),
+        api_base: None,
+        rate_limit_ms: 4500,
+    };
     match process_video_pipeline(
         Path::new(&payload.video_path),
         &out_dir,
         &genre,
         &graph,
-        model,
+        &opts,
     )
     .await
     {

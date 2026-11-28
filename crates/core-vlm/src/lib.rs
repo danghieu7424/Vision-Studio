@@ -86,7 +86,7 @@ impl VlmBackend for OllamaVlmBackend {
             let url = format!("{}/api/chat", self.endpoint.trim_end_matches('/'));
             let images: Vec<String> = keyframes
                 .iter()
-                .take(3)
+                .take(1)
                 .map(|f| BASE64_STANDARD.encode(&f.jpeg_bytes))
                 .collect();
 
@@ -114,6 +114,302 @@ impl VlmBackend for OllamaVlmBackend {
             }
             let parsed: OllamaChatResp = resp.json().await?;
             Ok(parsed.message.content)
+        })
+    }
+}
+
+/// Google Gemini API multimodal backend (`gemini-2.5-flash`, `gemini-3-flash-preview`, etc.)
+/// with rate-limit pacing and automatic 429 backoff retries.
+pub struct GeminiVlmBackend {
+    client: reqwest::Client,
+    api_key: String,
+    model: String,
+    rate_limit_ms: u64,
+}
+
+impl GeminiVlmBackend {
+    pub fn new(api_key: impl Into<String>, model: impl Into<String>, rate_limit_ms: u64) -> Self {
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(180))
+            .build()
+            .unwrap_or_default();
+        Self {
+            client,
+            api_key: api_key.into(),
+            model: model.into(),
+            rate_limit_ms,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct GeminiReq<'a> {
+    contents: Vec<GeminiContent<'a>>,
+    #[serde(rename = "generationConfig")]
+    generation_config: GeminiGenConfig<'a>,
+    #[serde(rename = "safetySettings")]
+    safety_settings: Vec<GeminiSafetySetting<'a>>,
+}
+
+#[derive(Serialize)]
+struct GeminiSafetySetting<'a> {
+    category: &'a str,
+    threshold: &'a str,
+}
+
+#[derive(Serialize)]
+struct GeminiContent<'a> {
+    parts: Vec<GeminiPart<'a>>,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum GeminiPart<'a> {
+    Text {
+        text: &'a str,
+    },
+    InlineData {
+        #[serde(rename = "inlineData")]
+        inline_data: GeminiInlineData,
+    },
+}
+
+#[derive(Serialize)]
+struct GeminiInlineData {
+    #[serde(rename = "mimeType")]
+    mime_type: &'static str,
+    data: String,
+}
+
+#[derive(Serialize)]
+struct GeminiGenConfig<'a> {
+    #[serde(rename = "responseMimeType")]
+    response_mime_type: &'a str,
+    temperature: f32,
+}
+
+#[derive(Deserialize)]
+struct GeminiResp {
+    candidates: Option<Vec<GeminiCandidate>>,
+}
+
+#[derive(Deserialize)]
+struct GeminiCandidate {
+    content: GeminiRespContent,
+}
+
+#[derive(Deserialize)]
+struct GeminiRespContent {
+    parts: Vec<GeminiRespPart>,
+}
+
+#[derive(Deserialize)]
+struct GeminiRespPart {
+    text: Option<String>,
+}
+
+impl VlmBackend for GeminiVlmBackend {
+    fn name(&self) -> &str {
+        "gemini"
+    }
+
+    fn translate_json(
+        &self,
+        prompt: String,
+        keyframes: Vec<SharedFrame>,
+    ) -> BoxFuture<'_, Result<String>> {
+        Box::pin(async move {
+            let url = format!(
+                "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent",
+                self.model
+            );
+
+            let image_limits = [keyframes.len().min(20), keyframes.len().min(1), 0usize];
+            for &img_limit in &image_limits {
+                let mut parts: Vec<GeminiPart<'_>> = vec![GeminiPart::Text { text: &prompt }];
+                for frame in keyframes.iter().take(img_limit) {
+                    parts.push(GeminiPart::InlineData {
+                        inline_data: GeminiInlineData {
+                            mime_type: "image/jpeg",
+                            data: BASE64_STANDARD.encode(&frame.jpeg_bytes),
+                        },
+                    });
+                }
+
+                let body = GeminiReq {
+                    contents: vec![GeminiContent { parts }],
+                    generation_config: GeminiGenConfig {
+                        response_mime_type: "application/json",
+                        temperature: 0.1,
+                    },
+                    safety_settings: vec![
+                        GeminiSafetySetting {
+                            category: "HARM_CATEGORY_HARASSMENT",
+                            threshold: "BLOCK_NONE",
+                        },
+                        GeminiSafetySetting {
+                            category: "HARM_CATEGORY_HATE_SPEECH",
+                            threshold: "BLOCK_NONE",
+                        },
+                        GeminiSafetySetting {
+                            category: "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+                            threshold: "BLOCK_NONE",
+                        },
+                        GeminiSafetySetting {
+                            category: "HARM_CATEGORY_DANGEROUS_CONTENT",
+                            threshold: "BLOCK_NONE",
+                        },
+                    ],
+                };
+
+                let backoff_secs = [15u64, 30, 60];
+                let mut blocked_with_images = false;
+                for attempt in 0..=backoff_secs.len() {
+                    if self.rate_limit_ms > 0 {
+                        tokio::time::sleep(Duration::from_millis(self.rate_limit_ms)).await;
+                    }
+                    let resp = self
+                        .client
+                        .post(&url)
+                        .header("x-goog-api-key", &self.api_key)
+                        .json(&body)
+                        .send()
+                        .await
+                        .context("Failed to reach Gemini API")?;
+
+                    let status = resp.status();
+                    if (status.as_u16() == 429 || status.as_u16() == 503)
+                        && attempt < backoff_secs.len()
+                    {
+                        let wait = backoff_secs[attempt];
+                        tracing::warn!(
+                            "Gemini API returned HTTP {}, waiting {}s before retry...",
+                            status,
+                            wait
+                        );
+                        tokio::time::sleep(Duration::from_secs(wait)).await;
+                        continue;
+                    }
+
+                    if !status.is_success() {
+                        let err_body = resp.text().await.unwrap_or_default();
+                        anyhow::bail!("Gemini API returned HTTP {}: {}", status, err_body);
+                    }
+
+                    let raw_resp = resp.text().await?;
+                    let parsed: GeminiResp = serde_json::from_str(&raw_resp)
+                        .with_context(|| format!("Failed to parse Gemini JSON: {}", raw_resp))?;
+                    if let Some(text) = parsed
+                        .candidates
+                        .and_then(|mut c| c.pop())
+                        .and_then(|c| c.content.parts.into_iter().find_map(|p| p.text))
+                    {
+                        return Ok(text);
+                    }
+
+                    if img_limit > 0 {
+                        tracing::warn!(
+                            "Gemini returned empty/blocked candidates with {} images; retrying with fewer images",
+                            img_limit
+                        );
+                        blocked_with_images = true;
+                        break;
+                    }
+                    anyhow::bail!("Gemini API returned empty candidates: {}", raw_resp);
+                }
+
+                if !blocked_with_images {
+                    break;
+                }
+            }
+
+            anyhow::bail!("Gemini API exhausted retries")
+        })
+    }
+}
+
+/// OpenAI-compatible multimodal/text backend (Groq, OpenRouter, DeepSeek, etc.).
+pub struct OpenAiCompatibleBackend {
+    client: reqwest::Client,
+    endpoint: String,
+    api_key: String,
+    model: String,
+    rate_limit_ms: u64,
+}
+
+impl OpenAiCompatibleBackend {
+    pub fn new(
+        endpoint: impl Into<String>,
+        api_key: impl Into<String>,
+        model: impl Into<String>,
+        rate_limit_ms: u64,
+    ) -> Self {
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(180))
+            .build()
+            .unwrap_or_default();
+        Self {
+            client,
+            endpoint: endpoint.into(),
+            api_key: api_key.into(),
+            model: model.into(),
+            rate_limit_ms,
+        }
+    }
+}
+
+impl VlmBackend for OpenAiCompatibleBackend {
+    fn name(&self) -> &str {
+        "openai-compatible"
+    }
+
+    fn translate_json(
+        &self,
+        prompt: String,
+        keyframes: Vec<SharedFrame>,
+    ) -> BoxFuture<'_, Result<String>> {
+        Box::pin(async move {
+            let url = format!("{}/chat/completions", self.endpoint.trim_end_matches('/'));
+            let mut content_parts = vec![serde_json::json!({ "type": "text", "text": prompt })];
+            for frame in keyframes.iter().take(8) {
+                let b64 = BASE64_STANDARD.encode(&frame.jpeg_bytes);
+                content_parts.push(serde_json::json!({
+                    "type": "image_url",
+                    "image_url": { "url": format!("data:image/jpeg;base64,{}", b64) }
+                }));
+            }
+            let body = serde_json::json!({
+                "model": self.model,
+                "temperature": 0.1,
+                "response_format": { "type": "json_object" },
+                "messages": [{ "role": "user", "content": content_parts }]
+            });
+
+            if self.rate_limit_ms > 0 {
+                tokio::time::sleep(Duration::from_millis(self.rate_limit_ms)).await;
+            }
+            let resp = self
+                .client
+                .post(&url)
+                .bearer_auth(&self.api_key)
+                .json(&body)
+                .send()
+                .await
+                .context("Failed to reach OpenAI-compatible API")?;
+            if !resp.status().is_success() {
+                let status = resp.status();
+                let err_body = resp.text().await.unwrap_or_default();
+                anyhow::bail!(
+                    "OpenAI-compatible API returned HTTP {}: {}",
+                    status,
+                    err_body
+                );
+            }
+            let val: serde_json::Value = resp.json().await?;
+            let text = val["choices"][0]["message"]["content"]
+                .as_str()
+                .context("OpenAI-compatible API returned empty content")?;
+            Ok(text.to_string())
         })
     }
 }
@@ -194,7 +490,10 @@ pub fn build_scene_prompt(
     let mut prompt = String::new();
     prompt.push_str(&format!(
         "Bạn là biên dịch viên phụ đề phim Trung -> Việt chuyên nghiệp thể loại '{}'.\n{}\n\
-        Hãy quan sát các khung hình đính kèm (nếu có) để nhận diện người nói/người nghe, sửa lỗi đồng âm ASR tiếng Trung, và dịch toàn bộ các dòng thoại sang tiếng Việt tự nhiên, sát nghĩa, đúng xưng hô.\n\n",
+        QUAN TRỌNG VỀ ẢNH ĐÍNH KÈM:\n\
+        - Ảnh đầu tiên là khung hình toàn cảnh để nhận diện người nói/người nghe và bối cảnh.\n\
+        - Các ảnh tiếp theo (nếu có) là dải phụ đề cứng cắt ở đáy màn hình tương ứng với từng CUE theo đúng thứ tự.\n\
+        - Hãy ĐỌC TRỰC TIẾP chữ Hán trong các ảnh phụ đề đó để sửa triệt để lỗi đồng âm ASR vào `corrected_origin`, sau đó dịch sang tiếng Việt tự nhiên, sát nghĩa, đúng xưng hô.\n\n",
         genre.meta.display_name, genre.meta.style_guide
     ));
 
