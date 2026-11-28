@@ -92,7 +92,7 @@ pub fn extract_keyframe(video_path: &Path, timestamp_ms: u64) -> Result<SharedFr
             "-frames:v",
             "1",
             "-vf",
-            "scale=640:360:force_original_aspect_ratio=decrease",
+            "scale=426:240:force_original_aspect_ratio=decrease",
             "-f",
             "image2pipe",
             "-vcodec",
@@ -143,7 +143,10 @@ pub fn chunk_cues_into_scenes(
         let crossed_cut = cut_idx < scene_cuts_ms.len() && cue.start_ms >= scene_cuts_ms[cut_idx];
         let elapsed = cue.end_ms.saturating_sub(chunk_start_ms);
 
-        if !current_cues.is_empty() && (elapsed > max_chunk_ms || (crossed_cut && elapsed > 30_000))
+        if !current_cues.is_empty()
+            && (current_cues.len() >= 8
+                || elapsed > max_chunk_ms
+                || (crossed_cut && elapsed > 30_000))
         {
             let end_ms = current_cues
                 .last()

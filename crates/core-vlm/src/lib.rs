@@ -1,11 +1,13 @@
-//! Multimodal VLM orchestrator with index-locked structured output and QA-retry loop.
+//! Multimodal VLM orchestrator with index-locked structured output, keyframe vision, and QA-retry loop.
 
 pub mod vram_manager;
 
 use anyhow::{Context, Result};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use core_ontology::{DirectedRelationshipGraph, GenreProfile};
 use core_qa::{PronounLinter, calculate_cps};
-use core_types::{FinalSubtitleCue, SceneChunk, SpeechMode, TranslatedCue};
+use core_types::{FinalSubtitleCue, SceneChunk, SharedFrame, SpeechMode, TranslatedCue};
 use serde::{Deserialize, Serialize};
 use std::future::Future;
 use std::pin::Pin;
@@ -16,10 +18,14 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// Trait abstracting local/cloud VLM backends (Ollama, OpenAI-compatible, or fallback).
 pub trait VlmBackend: Send + Sync {
     fn name(&self) -> &str;
-    fn translate_json(&self, prompt: String) -> BoxFuture<'_, Result<String>>;
+    fn translate_json(
+        &self,
+        prompt: String,
+        keyframes: Vec<SharedFrame>,
+    ) -> BoxFuture<'_, Result<String>>;
 }
 
-/// Local Ollama HTTP backend (e.g. `qwen2.5vl:3b` at `http://127.0.0.1:11434`).
+/// Local Ollama HTTP multimodal backend (e.g. `qwen2.5vl:3b` at `http://127.0.0.1:11434`).
 pub struct OllamaVlmBackend {
     client: reqwest::Client,
     endpoint: String,
@@ -29,7 +35,7 @@ pub struct OllamaVlmBackend {
 impl OllamaVlmBackend {
     pub fn new(endpoint: impl Into<String>, model: impl Into<String>) -> Self {
         let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(120))
+            .timeout(Duration::from_secs(900))
             .build()
             .unwrap_or_default();
         Self {
@@ -52,6 +58,8 @@ struct OllamaChatReq<'a> {
 struct OllamaMsg<'a> {
     role: &'a str,
     content: &'a str,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    images: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -69,9 +77,19 @@ impl VlmBackend for OllamaVlmBackend {
         "ollama"
     }
 
-    fn translate_json(&self, prompt: String) -> BoxFuture<'_, Result<String>> {
+    fn translate_json(
+        &self,
+        prompt: String,
+        keyframes: Vec<SharedFrame>,
+    ) -> BoxFuture<'_, Result<String>> {
         Box::pin(async move {
             let url = format!("{}/api/chat", self.endpoint.trim_end_matches('/'));
+            let images: Vec<String> = keyframes
+                .iter()
+                .take(3)
+                .map(|f| BASE64_STANDARD.encode(&f.jpeg_bytes))
+                .collect();
+
             let body = OllamaChatReq {
                 model: &self.model,
                 stream: false,
@@ -79,6 +97,7 @@ impl VlmBackend for OllamaVlmBackend {
                 messages: vec![OllamaMsg {
                     role: "user",
                     content: &prompt,
+                    images,
                 }],
             };
             let resp = self
@@ -89,7 +108,9 @@ impl VlmBackend for OllamaVlmBackend {
                 .await
                 .context("Failed to reach Ollama API")?;
             if !resp.status().is_success() {
-                anyhow::bail!("Ollama returned HTTP {}", resp.status());
+                let status = resp.status();
+                let err_body = resp.text().await.unwrap_or_default();
+                anyhow::bail!("Ollama returned HTTP {}: {}", status, err_body);
             }
             let parsed: OllamaChatResp = resp.json().await?;
             Ok(parsed.message.content)
@@ -97,8 +118,7 @@ impl VlmBackend for OllamaVlmBackend {
     }
 }
 
-/// Deterministic offline fallback backend using the genre glossary & directed pronoun rules
-/// when no local/cloud VLM server is running.
+/// Deterministic offline fallback backend using the genre glossary when no VLM server is available.
 pub struct GlossaryFallbackBackend {
     genre: GenreProfile,
 }
@@ -114,7 +134,11 @@ impl VlmBackend for GlossaryFallbackBackend {
         "glossary-fallback"
     }
 
-    fn translate_json(&self, prompt: String) -> BoxFuture<'_, Result<String>> {
+    fn translate_json(
+        &self,
+        prompt: String,
+        _keyframes: Vec<SharedFrame>,
+    ) -> BoxFuture<'_, Result<String>> {
         Box::pin(async move {
             let mut results = Vec::new();
             for line in prompt.lines() {
@@ -169,7 +193,8 @@ pub fn build_scene_prompt(
 ) -> String {
     let mut prompt = String::new();
     prompt.push_str(&format!(
-        "Bạn là biên dịch viên phụ đề chuyên nghiệp thể loại '{}'.\n{}\n\n",
+        "Bạn là biên dịch viên phụ đề phim Trung -> Việt chuyên nghiệp thể loại '{}'.\n{}\n\
+        Hãy quan sát các khung hình đính kèm (nếu có) để nhận diện người nói/người nghe, sửa lỗi đồng âm ASR tiếng Trung, và dịch toàn bộ các dòng thoại sang tiếng Việt tự nhiên, sát nghĩa, đúng xưng hô.\n\n",
         genre.meta.display_name, genre.meta.style_guide
     ));
 
@@ -181,6 +206,14 @@ pub fn build_scene_prompt(
     if !genre.glossary.is_empty() {
         prompt.push_str("TỪ ĐIỂN THUẬT NGỮ:\n");
         for (k, v) in &genre.glossary {
+            prompt.push_str(&format!("- {} => {}\n", k, v));
+        }
+        prompt.push('\n');
+    }
+
+    if !genre.asr_homophone_traps.is_empty() {
+        prompt.push_str("BẪY ĐỒNG ÂM ASR CẦN CHÚ Ý:\n");
+        for (k, v) in &genre.asr_homophone_traps {
             prompt.push_str(&format!("- {} => {}\n", k, v));
         }
         prompt.push('\n');
@@ -206,8 +239,12 @@ pub fn build_scene_prompt(
     }
 
     prompt.push_str(
-        "Trả về JSON hợp lệ dạng {\"cues\": [{\"id\": 1, \"speaker_id\": \"...\", \"listener_id\": \"...\", \"corrected_origin\": \"...\", \"vi_text\": \"...\"}]}.\n\
-        BẮT BUỘC giữ nguyên số lượng và thứ tự `id` của từng CUE bên dưới:\n",
+        "Trả về DUY NHẤT JSON hợp lệ dạng (ví dụ minh họa cách dịch `vi_text` sang tiếng Việt):\n\
+        {\"cues\": [{\"id\": 1, \"speaker_id\": \"CHAR_A\", \"listener_id\": \"CHAR_B\", \"corrected_origin\": \"你在干什么\", \"vi_text\": \"Ngươi đang làm gì vậy?\"}]}\n\
+        QUY TẮC BẮT BUỘC:\n\
+        1. Giữ nguyên chính xác số lượng và `id` của TẤT CẢ các CUE bên dưới.\n\
+        2. `vi_text` BẮT BUỘC phải là tiếng Việt hoàn chỉnh, TUYỆT ĐỐI KHÔNG để nguyên chữ Hán trong `vi_text`.\n\
+        3. Điền `speaker_id` và `listener_id` trước khi viết `vi_text`.\n\n",
     );
 
     for cue in &scene.cues {
@@ -229,6 +266,23 @@ pub fn build_scene_prompt(
     prompt
 }
 
+fn parse_vlm_json_response(raw: &str) -> Result<SceneTranslationWrapper> {
+    let trimmed = raw
+        .trim()
+        .trim_start_matches("```json")
+        .trim_start_matches("```")
+        .trim_end_matches("```")
+        .trim();
+
+    if let Ok(wrapper) = serde_json::from_str::<SceneTranslationWrapper>(trimmed) {
+        return Ok(wrapper);
+    }
+    if let Ok(cues) = serde_json::from_str::<Vec<TranslatedCue>>(trimmed) {
+        return Ok(SceneTranslationWrapper { cues });
+    }
+    anyhow::bail!("Invalid JSON from VLM: {}", trimmed)
+}
+
 /// Translate a `SceneChunk` using `backend`, validate with `PronounLinter`, and retry on pronoun errors.
 pub async fn translate_scene_with_qa(
     backend: &dyn VlmBackend,
@@ -242,12 +296,10 @@ pub async fn translate_scene_with_qa(
 
     for attempt in 0..=max_retries {
         let prompt = build_scene_prompt(scene, genre, graph, feedback.as_deref());
-        let raw_json = backend.translate_json(prompt).await?;
-        let parsed: SceneTranslationWrapper = serde_json::from_str(&raw_json)
-            .or_else(|_| {
-                serde_json::from_str::<Vec<TranslatedCue>>(&raw_json)
-                    .map(|cues| SceneTranslationWrapper { cues })
-            })
+        let raw_json = backend
+            .translate_json(prompt, scene.keyframes.clone())
+            .await?;
+        let parsed = parse_vlm_json_response(&raw_json)
             .with_context(|| format!("VLM returned invalid JSON on attempt {}", attempt + 1))?;
 
         let mut errors = Vec::new();
@@ -268,23 +320,43 @@ pub async fn translate_scene_with_qa(
         if errors.is_empty() {
             break;
         }
+        tracing::warn!(
+            "Scene {} QA attempt {} failed ({} errors), retrying...",
+            scene.scene_index,
+            attempt + 1,
+            errors.len()
+        );
         feedback = Some(errors.join("\n"));
     }
 
     let final_cues = scene
         .cues
         .iter()
-        .zip(last_translated)
-        .map(|(raw, tr)| {
-            let vi_text = PronounLinter::format_monologue_italics(&tr.vi_text, raw.is_monologue);
+        .map(|raw| {
+            let tr = last_translated.iter().find(|t| t.id == raw.id);
+            let (speaker_id, listener_id, origin_text, raw_vi) = match tr {
+                Some(t) => (
+                    t.speaker_id.clone(),
+                    t.listener_id.clone(),
+                    t.corrected_origin.clone(),
+                    t.vi_text.as_str(),
+                ),
+                None => (
+                    "UNKNOWN".to_string(),
+                    "LISTENER".to_string(),
+                    raw.raw_text.clone(),
+                    raw.raw_text.as_str(),
+                ),
+            };
+            let vi_text = PronounLinter::format_monologue_italics(raw_vi, raw.is_monologue);
             let cps = calculate_cps(&vi_text, raw.start_ms, raw.end_ms);
             FinalSubtitleCue {
                 id: raw.id,
                 start_ms: raw.start_ms,
                 end_ms: raw.end_ms,
-                speaker_id: tr.speaker_id,
-                listener_id: tr.listener_id,
-                origin_text: tr.corrected_origin,
+                speaker_id,
+                listener_id,
+                origin_text,
                 vi_text,
                 vtt_settings: raw.vtt_settings.clone(),
                 cps,

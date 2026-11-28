@@ -10,3 +10,4 @@ core-qa.workspace = true
 anyhow.workspace = true
 hound.workspace = true
 tracing.workspace = true
+whisper-rs.workspace = true

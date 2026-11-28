@@ -8,10 +8,11 @@ use axum::{
     routing::{get, post},
 };
 use core_ingestion::{
-    chunk_cues_into_scenes, detect_scene_cuts, extract_audio_16khz_mono, probe_duration_ms,
+    chunk_cues_into_scenes, detect_scene_cuts, extract_audio_16khz_mono, extract_keyframe,
+    probe_duration_ms,
 };
 use core_ontology::{DirectedRelationshipGraph, GenreProfile};
-use core_perception::{enrich_cues_with_audio_dsp, load_existing_vtt_cues, run_reference_ocr_cli};
+use core_perception::{enrich_cues_with_audio_dsp, transcribe_wav_with_whisper};
 use core_qa::{export_srt, export_vi_vtt};
 use core_types::{DirectedPronounEdge, FinalSubtitleCue, RawSubtitleCue};
 use core_vlm::{
@@ -113,7 +114,8 @@ async fn run_cli_mode(args: &[String]) -> anyhow::Result<()> {
     let mut input_path: Option<PathBuf> = None;
     let mut output_dir: PathBuf = PathBuf::from("output");
     let mut genre_id = String::from("xianxia_tutien");
-    let mut ollama_model: Option<String> = None;
+    let mut ollama_model: String = String::from("qwen2.5vl:3b");
+    let mut use_fallback = false;
 
     let mut i = 0;
     while i < args.len() {
@@ -131,8 +133,12 @@ async fn run_cli_mode(args: &[String]) -> anyhow::Result<()> {
                 i += 2;
             }
             "--ollama-model" if i + 1 < args.len() => {
-                ollama_model = Some(args[i + 1].clone());
+                ollama_model = args[i + 1].clone();
                 i += 2;
+            }
+            "--fallback" => {
+                use_fallback = true;
+                i += 1;
             }
             _ => i += 1,
         }
@@ -158,10 +164,14 @@ async fn run_cli_mode(args: &[String]) -> anyhow::Result<()> {
 
     let genre = load_genre_profile(&genre_id)?;
     let graph = DirectedRelationshipGraph::new();
+    let model_opt = if use_fallback {
+        None
+    } else {
+        Some(ollama_model.as_str())
+    };
     for video in videos {
         let (vtt_path, srt_path, cues) =
-            process_video_pipeline(&video, &output_dir, &genre, &graph, ollama_model.as_deref())
-                .await?;
+            process_video_pipeline(&video, &output_dir, &genre, &graph, model_opt).await?;
         tracing::info!(
             "Processed {} -> {} cues | VTT: {} | SRT: {}",
             video.display(),
@@ -205,33 +215,34 @@ async fn process_video_pipeline(
     tracing::info!("Video '{}' duration: {} ms", stem, duration_ms);
 
     let wav_path = work_dir.join(format!("{}.16k.wav", stem));
-    extract_audio_16khz_mono(video_path, &wav_path)?;
+    if !wav_path.exists() {
+        extract_audio_16khz_mono(video_path, &wav_path)?;
+    }
     let scene_cuts = detect_scene_cuts(video_path, 0.35).unwrap_or_default();
 
-    let orchestrator = VramOrchestrator::new(true);
-    let ocr_exe = Path::new("reference/OCR/ocr-cli/ocr-cli.exe");
-    let ocr_models = Path::new("reference/OCR/ocr-cli/models");
+    let models_dir = Path::new("models");
+    let whisper_model = models_dir.join("ggml-small.bin");
+    let orchestrator = VramOrchestrator::new(false);
 
-    let mut raw_cues: Vec<RawSubtitleCue> = orchestrator.run_phase1(ocr_models, |_| {
-        let existing = load_existing_vtt_cues(video_path, &work_dir)?;
-        if !existing.is_empty() {
-            tracing::info!(
-                "Reusing {} existing VTT cues for '{}'",
-                existing.len(),
-                stem
-            );
-            return Ok(existing);
-        }
-        if ocr_exe.exists() && ocr_models.exists() {
-            let (_, cues) = run_reference_ocr_cli(ocr_exe, ocr_models, video_path, &work_dir)?;
-            Ok(cues)
-        } else {
-            Ok(Vec::new())
-        }
+    let mut raw_cues: Vec<RawSubtitleCue> = orchestrator.run_phase1(models_dir, |_| {
+        tracing::info!(
+            "Running native Whisper ASR ({}) on '{}'",
+            whisper_model.display(),
+            wav_path.display()
+        );
+        transcribe_wav_with_whisper(&wav_path, &whisper_model, "zh")
     })?;
 
+    tracing::info!("Whisper extracted {} spoken cues", raw_cues.len());
     enrich_cues_with_audio_dsp(&wav_path, &mut raw_cues)?;
-    let scenes = chunk_cues_into_scenes(&raw_cues, &scene_cuts, 120_000);
+
+    let mut scenes = chunk_cues_into_scenes(&raw_cues, &scene_cuts, 45_000);
+    for scene in &mut scenes {
+        let mid_ms = (scene.start_ms + scene.end_ms) / 2;
+        if let Ok(frame) = extract_keyframe(video_path, mid_ms) {
+            scene.keyframes.push(frame);
+        }
+    }
 
     let backend: Box<dyn VlmBackend> = match ollama_model {
         Some(model) => Box::new(OllamaVlmBackend::new("http://127.0.0.1:11434", model)),
@@ -239,7 +250,17 @@ async fn process_video_pipeline(
     };
 
     let mut all_final = Vec::new();
+    let vlm_model_name = ollama_model.unwrap_or("glossary-fallback");
+    orchestrator.run_phase2(vlm_model_name, |_| Ok(()))?;
+
     for scene in &scenes {
+        tracing::info!(
+            "Translating scene {} ({} cues, {} keyframes) via {}",
+            scene.scene_index,
+            scene.cues.len(),
+            scene.keyframes.len(),
+            backend.name()
+        );
         let translated = translate_scene_with_qa(backend.as_ref(), scene, genre, graph, 2).await?;
         all_final.extend(translated);
     }
@@ -316,12 +337,13 @@ async fn start_translation_job(
 
     let graph = state.graph.lock().unwrap().clone();
     let out_dir = PathBuf::from(payload.output_dir.as_deref().unwrap_or("output"));
+    let model = payload.ollama_model.as_deref().or(Some("qwen2.5vl:3b"));
     match process_video_pipeline(
         Path::new(&payload.video_path),
         &out_dir,
         &genre,
         &graph,
-        payload.ollama_model.as_deref(),
+        model,
     )
     .await
     {

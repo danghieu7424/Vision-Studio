@@ -22,6 +22,10 @@ pub enum QaLintError {
     },
     #[error("Translated text for cue {0} is empty")]
     EmptyTranslation(usize),
+    #[error(
+        "LỖI CHƯA DỊCH (Cue {0}): vi_text vẫn còn chữ Hán! Bắt buộc phải dịch hoàn toàn sang tiếng Việt, KHÔNG được để nguyên tiếng Trung."
+    )]
+    UntranslatedChinese(usize),
 }
 
 /// Deterministic linter validating VLM translations against `DirectedRelationshipGraph`.
@@ -42,6 +46,13 @@ impl PronounLinter {
         }
         if translated.vi_text.trim().is_empty() {
             return Err(QaLintError::EmptyTranslation(translated.id));
+        }
+        if translated
+            .vi_text
+            .chars()
+            .any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c))
+        {
+            return Err(QaLintError::UntranslatedChinese(translated.id));
         }
 
         if let Some(edge) = graph.get_directed_rule(&translated.speaker_id, &translated.listener_id)
@@ -330,6 +341,18 @@ mod tests {
             vi_text: "Chàng đừng lo lắng quá, chuyện này cứ để thiếp lo.".into(),
         };
         assert!(PronounLinter::validate_cue(&graph, &raw, &fixed).is_ok());
+
+        let untranslated = TranslatedCue {
+            id: 1,
+            speaker_id: "WIFE".into(),
+            listener_id: "HUSBAND".into(),
+            corrected_origin: "你别担心".into(),
+            vi_text: "你别担心".into(),
+        };
+        assert!(matches!(
+            PronounLinter::validate_cue(&graph, &raw, &untranslated),
+            Err(QaLintError::UntranslatedChinese(1))
+        ));
     }
 
     proptest! {

@@ -3,5 +3,7 @@ reference/
 .agents/
 input/
 output/
+models/
+frontend/node_modules/
 graphify-out/
 node_modules/

@@ -1,11 +1,168 @@
-//! Multimodal perception: DSP reverb/monologue detection, crowd-chorus classification,
-//! and integration with `reference/OCR/ocr-cli` for hardsub extraction.
+//! Multimodal perception: native Whisper ASR (`whisper-rs`) with energy VAD,
+//! DSP reverb/monologue detection, and crowd-chorus classification.
 
 use anyhow::{Context, Result};
 use core_types::{RawSubtitleCue, SpeechMode};
 use hound::WavReader;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
+use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
+
+/// A contiguous speech segment extracted by energy-based VAD.
+#[derive(Debug, Clone)]
+pub struct SpeechSegment {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub samples: Vec<f32>,
+}
+
+/// Segment 16kHz mono float audio into speech chunks using RMS energy VAD + 400ms hangover.
+pub fn segment_speech_energy_vad(samples: &[f32], sample_rate: u32) -> Vec<SpeechSegment> {
+    let frame_len = (sample_rate as usize * 20) / 1000; // 20ms
+    if frame_len == 0 || samples.is_empty() {
+        return Vec::new();
+    }
+
+    let rms_frames: Vec<f32> = samples
+        .chunks(frame_len)
+        .map(|chunk| {
+            let sum_sq: f32 = chunk.iter().map(|&s| s * s).sum();
+            (sum_sq / chunk.len() as f32).sqrt()
+        })
+        .collect();
+
+    let threshold = 0.012f32;
+    let hangover_frames = 20usize; // 400ms
+    let pad_frames = 8usize; // 160ms
+    let mut segments = Vec::new();
+    let mut in_speech = false;
+    let mut seg_start_frame = 0usize;
+    let mut silence_count = 0usize;
+
+    for (idx, &rms) in rms_frames.iter().enumerate() {
+        if rms >= threshold {
+            if !in_speech {
+                in_speech = true;
+                seg_start_frame = idx.saturating_sub(pad_frames);
+            }
+            silence_count = 0;
+        } else if in_speech {
+            silence_count += 1;
+            if silence_count >= hangover_frames {
+                let seg_end_frame = (idx + pad_frames).min(rms_frames.len());
+                let start_sample = seg_start_frame * frame_len;
+                let end_sample = (seg_end_frame * frame_len).min(samples.len());
+                if end_sample > start_sample {
+                    segments.push(SpeechSegment {
+                        start_ms: ((start_sample as u64) * 1000) / sample_rate as u64,
+                        end_ms: ((end_sample as u64) * 1000) / sample_rate as u64,
+                        samples: samples[start_sample..end_sample].to_vec(),
+                    });
+                }
+                in_speech = false;
+                silence_count = 0;
+            }
+        }
+    }
+
+    if in_speech {
+        let start_sample = seg_start_frame * frame_len;
+        segments.push(SpeechSegment {
+            start_ms: ((start_sample as u64) * 1000) / sample_rate as u64,
+            end_ms: ((samples.len() as u64) * 1000) / sample_rate as u64,
+            samples: samples[start_sample..].to_vec(),
+        });
+    }
+
+    segments
+}
+
+/// Run native `whisper-rs` ASR on a 16kHz mono WAV file and return index-locked `RawSubtitleCue`s.
+pub fn transcribe_wav_with_whisper(
+    wav_path: &Path,
+    model_path: &Path,
+    language: &str,
+) -> Result<Vec<RawSubtitleCue>> {
+    let mut reader = WavReader::open(wav_path)
+        .with_context(|| format!("Failed to open WAV file: {}", wav_path.display()))?;
+    let spec = reader.spec();
+    if spec.sample_rate != 16_000 {
+        anyhow::bail!("Whisper requires 16000Hz WAV, got {}Hz", spec.sample_rate);
+    }
+
+    let samples: Vec<f32> = reader
+        .samples::<i16>()
+        .filter_map(Result::ok)
+        .map(|s| s as f32 / 32768.0)
+        .collect();
+
+    let segments = segment_speech_energy_vad(&samples, spec.sample_rate);
+    if segments.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut ctx_params = WhisperContextParameters::default();
+    ctx_params.use_gpu(false);
+    let model_str = model_path
+        .to_str()
+        .context("Whisper model path is not valid UTF-8")?;
+    let ctx = WhisperContext::new_with_params(model_str, ctx_params)
+        .with_context(|| format!("Failed to load Whisper model: {}", model_path.display()))?;
+    let mut state = ctx
+        .create_state()
+        .context("Failed to create Whisper state")?;
+
+    let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
+    params.set_language(Some(language));
+    params.set_translate(false);
+    params.set_print_special(false);
+    params.set_print_progress(false);
+    params.set_print_realtime(false);
+    params.set_suppress_blank(true);
+    params.set_suppress_nst(true);
+    params.set_no_speech_thold(0.6);
+    params.set_no_context(true);
+
+    let mut cues = Vec::new();
+    for seg in segments {
+        if state.full(params.clone(), &seg.samples).is_err() {
+            continue;
+        }
+        let n = state.full_n_segments();
+        for i in 0..n {
+            let Some(segment) = state.get_segment(i) else {
+                continue;
+            };
+            let Ok(raw_text) = segment.to_str() else {
+                continue;
+            };
+            let text = raw_text.trim();
+            if text.is_empty() || segment.no_speech_probability() > 0.65 {
+                continue;
+            }
+            let local_start = (segment.start_timestamp().max(0) as u64) * 10;
+            let local_end = (segment.end_timestamp().max(0) as u64) * 10;
+            let start_ms = seg.start_ms + local_start;
+            let end_ms = seg.start_ms + local_end;
+            if end_ms <= start_ms {
+                continue;
+            }
+            cues.push(RawSubtitleCue {
+                id: cues.len() + 1,
+                start_ms,
+                end_ms,
+                raw_text: text.to_string(),
+                vtt_settings: None,
+                active_face_id: None,
+                is_monologue: false,
+                is_crowd_chorus: false,
+                speech_mode: SpeechMode::DirectDialogue,
+                reverb_score: 0.0,
+            });
+        }
+    }
+
+    Ok(cues)
+}
 
 /// Compute an autocorrelation-based late-to-early reflection ratio (`0.0..=1.0`) on a 16kHz PCM slice.
 /// Higher scores indicate artificial reverb/echo commonly used for inner monologues.
@@ -19,7 +176,6 @@ pub fn compute_reverb_score(samples: &[i16], sample_rate: u32) -> f32 {
         return 0.0;
     }
 
-    // Check autocorrelation peaks in the 25ms..80ms echo window (400..1280 samples at 16kHz).
     let min_lag = (sample_rate as usize * 25) / 1000;
     let max_lag = ((sample_rate as usize * 80) / 1000).min(samples.len() / 2);
     if min_lag >= max_lag {
@@ -94,103 +250,6 @@ pub fn classify_speech_mode(
     SpeechMode::DirectDialogue
 }
 
-/// Extract speaker tag if present (e.g. `[陆清安]: text` or `<v 陆清安>text`).
-pub fn extract_inline_speaker(raw_text: &str) -> (Option<String>, String) {
-    let trimmed = raw_text.trim();
-    if let Some(rest) = trimmed.strip_prefix('[')
-        && let Some((speaker, body)) = rest.split_once("]:")
-    {
-        return (Some(speaker.trim().to_string()), body.trim().to_string());
-    }
-    if let Some(rest) = trimmed.strip_prefix("<v ")
-        && let Some((speaker, body)) = rest.split_once('>')
-    {
-        return (Some(speaker.trim().to_string()), body.trim().to_string());
-    }
-    (None, trimmed.to_string())
-}
-
-/// Load existing VTT cues from `.merged.zh.vtt`, or fallback to `.tmp_<stem>/subtitles.zh.vtt` + `captions.zh.vtt`.
-pub fn load_existing_vtt_cues(video_path: &Path, work_dir: &Path) -> Result<Vec<RawSubtitleCue>> {
-    let stem = video_path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .context("Invalid video filename")?;
-
-    let merged_vtt = work_dir.join(format!("{}.merged.zh.vtt", stem));
-    if merged_vtt.exists() {
-        let content = std::fs::read_to_string(&merged_vtt)?;
-        return parse_and_tag_vtt(&content);
-    }
-
-    if let Some(parent) = video_path.parent() {
-        let tmp_dir = parent.join(format!(".tmp_{}", stem));
-        let mut combined = Vec::new();
-        for name in ["subtitles.zh.vtt", "captions.zh.vtt"] {
-            let candidate = tmp_dir.join(name);
-            if candidate.exists() {
-                let content = std::fs::read_to_string(&candidate)?;
-                combined.extend(parse_and_tag_vtt(&content)?);
-            }
-        }
-        if !combined.is_empty() {
-            combined.sort_by_key(|c| c.start_ms);
-            for (idx, cue) in combined.iter_mut().enumerate() {
-                cue.id = idx + 1;
-            }
-            return Ok(combined);
-        }
-    }
-
-    Ok(Vec::new())
-}
-
-fn parse_and_tag_vtt(vtt_content: &str) -> Result<Vec<RawSubtitleCue>> {
-    let mut cues = core_qa::parse_vtt_cues(vtt_content)?;
-    for cue in &mut cues {
-        let (speaker, cleaned) = extract_inline_speaker(&cue.raw_text);
-        if speaker.is_some() {
-            cue.active_face_id = speaker;
-            cue.raw_text = cleaned;
-        }
-    }
-    Ok(cues)
-}
-
-/// Invoke `reference/OCR/ocr-cli/ocr-cli.exe` on a video file and parse the merged `.vtt` cues.
-pub fn run_reference_ocr_cli(
-    ocr_cli_exe: &Path,
-    models_dir: &Path,
-    video_path: &Path,
-    output_dir: &Path,
-) -> Result<(PathBuf, Vec<RawSubtitleCue>)> {
-    std::fs::create_dir_all(output_dir)?;
-    let status = Command::new(ocr_cli_exe)
-        .arg("--input")
-        .arg(video_path)
-        .arg("--output")
-        .arg(output_dir)
-        .arg("--models")
-        .arg(models_dir)
-        .status()
-        .with_context(|| format!("Failed to spawn {}", ocr_cli_exe.display()))?;
-
-    if !status.success() {
-        anyhow::bail!("ocr-cli exited with status {}", status);
-    }
-
-    let stem = video_path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .context("Invalid video filename")?;
-    let merged_vtt = output_dir.join(format!("{}.merged.zh.vtt", stem));
-    let vtt_content = std::fs::read_to_string(&merged_vtt)
-        .with_context(|| format!("Missing OCR output VTT: {}", merged_vtt.display()))?;
-    let cues = parse_and_tag_vtt(&vtt_content)?;
-
-    Ok((merged_vtt, cues))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,7 +257,7 @@ mod tests {
     #[test]
     fn test_reverb_score_detects_synthetic_echo() {
         let sample_rate = 16_000u32;
-        let len = sample_rate as usize; // 1 second
+        let len = sample_rate as usize;
         let mut dry = vec![0i16; len];
         for (i, sample) in dry.iter_mut().enumerate().take(400) {
             *sample = ((i as f32 * 0.2).sin() * 8000.0) as i16;
@@ -206,7 +265,7 @@ mod tests {
         let dry_score = compute_reverb_score(&dry, sample_rate);
 
         let mut wet = dry.clone();
-        let delay = 640usize; // 40ms echo
+        let delay = 640usize;
         for i in delay..len {
             wet[i] = wet[i].saturating_add((dry[i - delay] as f32 * 0.65) as i16);
         }
