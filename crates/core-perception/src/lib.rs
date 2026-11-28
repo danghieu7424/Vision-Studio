@@ -1,5 +1,7 @@
-//! Multimodal perception: native Whisper ASR (`whisper-rs`) with energy VAD,
+//! Multimodal perception: native PaddleOCR ONNX + Whisper ASR (`whisper-rs`) with energy VAD,
 //! DSP reverb/monologue detection, and crowd-chorus classification.
+
+pub mod ocr;
 
 use anyhow::{Context, Result};
 use core_types::{RawSubtitleCue, SpeechMode};

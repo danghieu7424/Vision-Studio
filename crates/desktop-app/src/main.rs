@@ -9,10 +9,14 @@ use axum::{
 };
 use core_ingestion::{
     chunk_cues_into_scenes_with_limit, detect_scene_cuts, extract_audio_16khz_mono,
-    extract_keyframe, extract_subtitle_strip, probe_duration_ms,
+    extract_keyframe, probe_duration_ms,
 };
 use core_ontology::{DirectedRelationshipGraph, GenreProfile};
-use core_perception::{enrich_cues_with_audio_dsp, transcribe_wav_with_whisper};
+use core_perception::{
+    enrich_cues_with_audio_dsp,
+    ocr::{extract_ocr_cues, merge_ocr_and_asr_cues},
+    transcribe_wav_with_whisper,
+};
 use core_qa::export_vi_vtt;
 use core_types::{DirectedPronounEdge, FinalSubtitleCue, RawSubtitleCue};
 use core_vlm::{
@@ -360,13 +364,19 @@ async fn process_video_pipeline(
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("video");
-    let work_dir = output_dir.join(format!(".work_{}", stem));
-    std::fs::create_dir_all(&work_dir)?;
+    let input_parent = video_path.parent().unwrap_or_else(|| Path::new("."));
+    let tmp_dir = input_parent.join(format!(".tmp_{}", stem));
+    let asr_dir = tmp_dir.join("ASR");
+    let ocr_dir = tmp_dir.join("OCR");
+    let vlm_dir = tmp_dir.join("VLM");
+    std::fs::create_dir_all(&asr_dir)?;
+    std::fs::create_dir_all(&ocr_dir)?;
+    std::fs::create_dir_all(&vlm_dir)?;
 
     let duration_ms = probe_duration_ms(video_path)?;
     tracing::info!("Video '{}' duration: {} ms", stem, duration_ms);
 
-    let wav_path = work_dir.join(format!("{}.16k.wav", stem));
+    let wav_path = asr_dir.join(format!("{}.16k.wav", stem));
     if !wav_path.exists() {
         extract_audio_16khz_mono(video_path, &wav_path)?;
     }
@@ -374,28 +384,56 @@ async fn process_video_pipeline(
 
     let (backend, vlm_model_name, is_cloud) = build_vlm_backend(opts, genre)?;
     let models_dir = Path::new("models");
-    let whisper_model = models_dir.join("ggml-small.bin");
+    let whisper_model = models_dir.join("ASR").join("ggml-small.bin");
+    let ocr_model_dir = models_dir.join("OCR");
     let orchestrator = VramOrchestrator::new(false);
 
-    let raw_cues_cache = work_dir.join("raw_cues.json");
-    let mut raw_cues: Vec<RawSubtitleCue> = if raw_cues_cache.exists() {
-        let txt = std::fs::read_to_string(&raw_cues_cache)?;
+    let asr_cache = asr_dir.join("asr_cues.json");
+    let ocr_cache = ocr_dir.join("ocr_cues.json");
+    let merged_cache = tmp_dir.join("merged_cues.json");
+
+    let raw_cues: Vec<RawSubtitleCue> = if merged_cache.exists() {
+        let txt = std::fs::read_to_string(&merged_cache)?;
         serde_json::from_str(&txt)?
     } else {
-        let mut cues = orchestrator.run_phase1(models_dir, |_| {
-            tracing::info!(
-                "Running native Whisper ASR ({}) on '{}'",
-                whisper_model.display(),
-                wav_path.display()
-            );
-            transcribe_wav_with_whisper(&wav_path, &whisper_model, "zh")
-        })?;
-        enrich_cues_with_audio_dsp(&wav_path, &mut cues)?;
-        std::fs::write(&raw_cues_cache, serde_json::to_string_pretty(&cues)?)?;
-        cues
+        let ocr_cues = if ocr_cache.exists() {
+            let txt = std::fs::read_to_string(&ocr_cache)?;
+            serde_json::from_str(&txt)?
+        } else {
+            let cues = orchestrator.run_phase1(&ocr_model_dir, |_| {
+                tracing::info!(
+                    "Running native PaddleOCR ONNX ({}) on '{}'",
+                    ocr_model_dir.display(),
+                    video_path.display()
+                );
+                extract_ocr_cues(video_path, &ocr_model_dir)
+            })?;
+            std::fs::write(&ocr_cache, serde_json::to_string_pretty(&cues)?)?;
+            cues
+        };
+
+        let asr_cues = if asr_cache.exists() {
+            let txt = std::fs::read_to_string(&asr_cache)?;
+            serde_json::from_str(&txt)?
+        } else {
+            let mut cues = orchestrator.run_phase1(models_dir, |_| {
+                tracing::info!(
+                    "Running native Whisper ASR ({}) on '{}'",
+                    whisper_model.display(),
+                    wav_path.display()
+                );
+                transcribe_wav_with_whisper(&wav_path, &whisper_model, "zh")
+            })?;
+            enrich_cues_with_audio_dsp(&wav_path, &mut cues)?;
+            std::fs::write(&asr_cache, serde_json::to_string_pretty(&cues)?)?;
+            cues
+        };
+
+        let merged = merge_ocr_and_asr_cues(ocr_cues, asr_cues);
+        std::fs::write(&merged_cache, serde_json::to_string_pretty(&merged)?)?;
+        merged
     };
-    tracing::info!("Loaded {} spoken cues", raw_cues.len());
-    let _ = &mut raw_cues;
+    tracing::info!("Loaded {} merged OCR+ASR cues", raw_cues.len());
 
     let max_cues = if is_cloud { 16 } else { 8 };
     let mut scenes = chunk_cues_into_scenes_with_limit(&raw_cues, &scene_cuts, 60_000, max_cues);
@@ -404,21 +442,13 @@ async fn process_video_pipeline(
         if let Ok(frame) = extract_keyframe(video_path, mid_ms) {
             scene.keyframes.push(frame);
         }
-        if is_cloud {
-            for cue in &scene.cues {
-                let cue_mid = (cue.start_ms + cue.end_ms) / 2;
-                if let Ok(strip) = extract_subtitle_strip(video_path, cue_mid) {
-                    scene.keyframes.push(strip);
-                }
-            }
-        }
     }
 
     let mut all_final = Vec::new();
     orchestrator.run_phase2(&vlm_model_name, |_| Ok(()))?;
 
     for scene in &scenes {
-        let ckpt_path = work_dir.join(format!("scene_{:03}.json", scene.scene_index));
+        let ckpt_path = vlm_dir.join(format!("scene_{:03}.json", scene.scene_index));
         if ckpt_path.exists()
             && let Ok(txt) = std::fs::read_to_string(&ckpt_path)
             && let Ok(cached) = serde_json::from_str::<Vec<FinalSubtitleCue>>(&txt)

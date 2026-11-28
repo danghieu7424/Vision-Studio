@@ -239,7 +239,7 @@ impl VlmBackend for GeminiVlmBackend {
                 let body = GeminiReq {
                     contents: vec![GeminiContent { parts }],
                     generation_config: GeminiGenConfig {
-                        response_mime_type: "application/json",
+                        response_mime_type: "text/plain",
                         temperature: 0.1,
                     },
                     safety_settings: vec![
@@ -538,12 +538,14 @@ pub fn build_scene_prompt(
     }
 
     prompt.push_str(
-        "Trả về DUY NHẤT JSON hợp lệ dạng (ví dụ minh họa cách dịch `vi_text` sang tiếng Việt):\n\
-        {\"cues\": [{\"id\": 1, \"speaker_id\": \"CHAR_A\", \"listener_id\": \"CHAR_B\", \"corrected_origin\": \"你在干什么\", \"vi_text\": \"Ngươi đang làm gì vậy?\"}]}\n\
+        "Trả về DUY NHẤT định dạng TOON (KHÔNG giải thích, KHÔNG markdown, KHÔNG JSON), mỗi dòng 5 cột cách nhau bởi dấu `|`:\n\
+        cues[N]{id,spk,lst,ori,vi}:\n\
+        1|CHAR_A|CHAR_B|你在干什么|Ngươi đang làm gì vậy?\n\
         QUY TẮC BẮT BUỘC:\n\
         1. Giữ nguyên chính xác số lượng và `id` của TẤT CẢ các CUE bên dưới.\n\
-        2. `vi_text` BẮT BUỘC phải là tiếng Việt hoàn chỉnh, TUYỆT ĐỐI KHÔNG để nguyên chữ Hán trong `vi_text`.\n\
-        3. Điền `speaker_id` và `listener_id` trước khi viết `vi_text`.\n\n",
+        2. Cột `vi` (cột thứ 5) BẮT BUỘC phải là tiếng Việt hoàn chỉnh, TUYỆT ĐỐI KHÔNG để nguyên chữ Hán.\n\
+        3. Không dùng ký tự `|` bên trong nội dung thoại.\n\
+        4. Nếu là caption thẻ tên [DẪN_CHUYỆN/HỆ_THỐNG] dạng 〈...〉, dịch sang tiếng Việt và giữ nguyên ngoặc 〈...〉 (ví dụ: 〈Tuyết Thiên Phi〉).\n\n",
     );
 
     for cue in &scene.cues {
@@ -568,18 +570,44 @@ pub fn build_scene_prompt(
 fn parse_vlm_json_response(raw: &str) -> Result<SceneTranslationWrapper> {
     let trimmed = raw
         .trim()
+        .trim_start_matches("```toon")
         .trim_start_matches("```json")
         .trim_start_matches("```")
         .trim_end_matches("```")
         .trim();
 
+    // 1. Try TOON format (`id|speaker|listener|origin|vi_text`)
+    let mut toon_cues = Vec::new();
+    for line in trimmed.lines() {
+        let l = line.trim();
+        if l.is_empty() || (l.starts_with("cues[") && l.ends_with(':')) {
+            continue;
+        }
+        let parts: Vec<&str> = l.splitn(5, '|').collect();
+        if parts.len() == 5
+            && let Ok(id) = parts[0].trim().parse::<usize>()
+        {
+            toon_cues.push(TranslatedCue {
+                id,
+                speaker_id: parts[1].trim().to_string(),
+                listener_id: parts[2].trim().to_string(),
+                corrected_origin: parts[3].trim().to_string(),
+                vi_text: parts[4].trim().to_string(),
+            });
+        }
+    }
+    if !toon_cues.is_empty() {
+        return Ok(SceneTranslationWrapper { cues: toon_cues });
+    }
+
+    // 2. Fallback to JSON
     if let Ok(wrapper) = serde_json::from_str::<SceneTranslationWrapper>(trimmed) {
         return Ok(wrapper);
     }
     if let Ok(cues) = serde_json::from_str::<Vec<TranslatedCue>>(trimmed) {
         return Ok(SceneTranslationWrapper { cues });
     }
-    anyhow::bail!("Invalid JSON from VLM: {}", trimmed)
+    anyhow::bail!("Invalid TOON/JSON from VLM: {}", trimmed)
 }
 
 /// Translate a `SceneChunk` using `backend`, validate with `PronounLinter`, and retry on pronoun errors.

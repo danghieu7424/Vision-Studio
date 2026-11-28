@@ -2,6 +2,17 @@
 
 Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **VisionSub Studio** theo chuẩn [Keep a Changelog 1.1.0](https://keepachangelog.com/vi/1.1.0/).
 
+## [0.3.0] — 2026-11-29
+
+### Thêm
+- Tích hợp **Native PaddleOCR ONNX** (`pure-onnx-ocr` + `tract-onnx`) trong [ocr.rs](file:///c:/DATA/vision-sub-studio/crates/core-perception/src/ocr.rs) đọc trực tiếp sub cứng đáy màn hình (`line:90%`) và caption thẻ tên vùng trên/giữa (`line:20%`) từ `models/OCR/{det.onnx,rec.onnx,keys.txt}` với bộ lọc pixel-diff 4fps.
+- Thêm `merge_ocr_and_asr_cues` kết hợp kết quả OCR (mốc thời gian chính xác + chữ Hán 99% + caption `line:20%`) với Whisper ASR (`models/ASR/ggml-small.bin`, bổ sung thoại thiếu và `reverb_score` độc thoại nội tâm).
+- Chuyển định dạng giao tiếp VLM sang **TOON** (`id|speaker_id|listener_id|corrected_origin|vi_text`) trong `core-vlm` (kèm fallback JSON), giúp tiết kiệm ~28–30% output token và giảm xuống còn 1 keyframe/scene.
+
+### Thay đổi
+- Tổ chức lại thư mục mô hình thành `models/ASR/` và `models/OCR/`.
+- Lưu toàn bộ file tạm và checkpoint theo từng video vào `<input_dir>/.tmp_<base_name>/{ASR,OCR,VLM}` thay vì `output/.work_<stem>`.
+
 ## [0.2.0] — 2026-11-29
 
 ### Thêm

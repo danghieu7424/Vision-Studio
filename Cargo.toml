@@ -35,6 +35,8 @@ hound = "3.5"
 proptest = "1.6"
 whisper-rs = "0.16"
 base64 = "0.22"
+pure-onnx-ocr = "0.3.2"
+image = "0.25"
 
 core-types = { path = "crates/core-types" }
 core-ingestion = { path = "crates/core-ingestion" }
