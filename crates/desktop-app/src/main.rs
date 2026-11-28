@@ -13,7 +13,7 @@ use core_ingestion::{
 };
 use core_ontology::{DirectedRelationshipGraph, GenreProfile};
 use core_perception::{enrich_cues_with_audio_dsp, transcribe_wav_with_whisper};
-use core_qa::{export_srt, export_vi_vtt};
+use core_qa::export_vi_vtt;
 use core_types::{DirectedPronounEdge, FinalSubtitleCue, RawSubtitleCue};
 use core_vlm::{
     GeminiVlmBackend, GlossaryFallbackBackend, OllamaVlmBackend, OpenAiCompatibleBackend,
@@ -238,14 +238,13 @@ async fn run_cli_mode(args: &[String]) -> anyhow::Result<()> {
         rate_limit_ms,
     };
     for video in videos {
-        let (vtt_path, srt_path, cues) =
+        let (vtt_path, cues) =
             process_video_pipeline(&video, &output_dir, &genre, &graph, &opts).await?;
         tracing::info!(
-            "Processed {} -> {} cues | VTT: {} | SRT: {}",
+            "Processed {} -> {} cues | VTT: {}",
             video.display(),
             cues.len(),
-            vtt_path.display(),
-            srt_path.display()
+            vtt_path.display()
         );
     }
     Ok(())
@@ -355,7 +354,7 @@ async fn process_video_pipeline(
     genre: &GenreProfile,
     graph: &DirectedRelationshipGraph,
     opts: &PipelineOptions,
-) -> anyhow::Result<(PathBuf, PathBuf, Vec<FinalSubtitleCue>)> {
+) -> anyhow::Result<(PathBuf, Vec<FinalSubtitleCue>)> {
     std::fs::create_dir_all(output_dir)?;
     let stem = video_path
         .file_stem()
@@ -448,11 +447,9 @@ async fn process_video_pipeline(
     }
 
     let vtt_out = output_dir.join(format!("{}.vi.vtt", stem));
-    let srt_out = output_dir.join(format!("{}.vi.srt", stem));
     std::fs::write(&vtt_out, export_vi_vtt(&all_final, 42))?;
-    std::fs::write(&srt_out, export_srt(&all_final, 42))?;
 
-    Ok((vtt_out, srt_out, all_final))
+    Ok((vtt_out, all_final))
 }
 
 async fn health_check(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
@@ -534,7 +531,7 @@ async fn start_translation_job(
     )
     .await
     {
-        Ok((vtt, srt, cues)) => {
+        Ok((vtt, cues)) => {
             let count = cues.len();
             *state.last_cues.lock().unwrap() = cues;
             (
@@ -544,7 +541,7 @@ async fn start_translation_job(
                     message: "Translation completed".into(),
                     cues_count: count,
                     vtt_path: Some(vtt.display().to_string()),
-                    srt_path: Some(srt.display().to_string()),
+                    srt_path: None,
                 }),
             )
         }

@@ -30,9 +30,9 @@ pub fn segment_speech_energy_vad(samples: &[f32], sample_rate: u32) -> Vec<Speec
         })
         .collect();
 
-    let threshold = 0.012f32;
-    let hangover_frames = 20usize; // 400ms
-    let pad_frames = 8usize; // 160ms
+    let threshold = 0.018f32;
+    let hangover_frames = 12usize; // 240ms
+    let pad_frames = 4usize; // 80ms
     let mut segments = Vec::new();
     let mut in_speech = false;
     let mut seg_start_frame = 0usize;
@@ -121,6 +121,8 @@ pub fn transcribe_wav_with_whisper(
     params.set_suppress_nst(true);
     params.set_no_speech_thold(0.6);
     params.set_no_context(true);
+    params.set_token_timestamps(true);
+    params.set_split_on_word(true);
 
     let mut cues = Vec::new();
     for seg in segments {
@@ -139,8 +141,32 @@ pub fn transcribe_wav_with_whisper(
             if text.is_empty() || segment.no_speech_probability() > 0.65 {
                 continue;
             }
-            let local_start = (segment.start_timestamp().max(0) as u64) * 10;
-            let local_end = (segment.end_timestamp().max(0) as u64) * 10;
+            let mut local_start = (segment.start_timestamp().max(0) as u64) * 10;
+            let mut local_end = (segment.end_timestamp().max(0) as u64) * 10;
+            let n_tokens = segment.n_tokens();
+            if n_tokens > 0 {
+                let mut first_t0: Option<u64> = None;
+                let mut last_t1: Option<u64> = None;
+                for t_idx in 0..n_tokens {
+                    if let Some(tok) = segment.get_token(t_idx) {
+                        let td = tok.token_data();
+                        if td.t0 >= 0 && td.t1 > td.t0 {
+                            let t0_ms = (td.t0 as u64) * 10;
+                            let t1_ms = (td.t1 as u64) * 10;
+                            if first_t0.is_none() {
+                                first_t0 = Some(t0_ms);
+                            }
+                            last_t1 = Some(t1_ms);
+                        }
+                    }
+                }
+                if let (Some(s), Some(e)) = (first_t0, last_t1)
+                    && e > s
+                {
+                    local_start = s;
+                    local_end = e;
+                }
+            }
             let start_ms = seg.start_ms + local_start;
             let end_ms = seg.start_ms + local_end;
             if end_ms <= start_ms {
@@ -151,7 +177,7 @@ pub fn transcribe_wav_with_whisper(
                 start_ms,
                 end_ms,
                 raw_text: text.to_string(),
-                vtt_settings: None,
+                vtt_settings: Some("line:90%".to_string()),
                 active_face_id: None,
                 is_monologue: false,
                 is_crowd_chorus: false,
