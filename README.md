@@ -12,7 +12,7 @@
 | `crates/core-ontology` | Đồ thị quan hệ có hướng (`petgraph`), nạp `genres/*.toml`, `SeriesStateStack` (hồi ức), `ScenePresenceStack` |
 | `crates/core-vlm` | `VramOrchestrator` (RAII giải phóng VRAM tuần tự), `OllamaVlmBackend`, `GlossaryFallbackBackend`, vòng lặp QA-retry |
 | `crates/core-qa` | `PronounLinter` chống đảo vai xưng hô, tính CPS, ngắt 2 dòng, xuất `.vi.vtt` & `.vi.srt` |
-| `crates/core-demux` | Demux FFmpeg (`ori/audio_ori.wav`, `ori/video_ori.mp4`, frames), tách 2 stem UVR MDX-Net (`ort` + `rustfft`), mix 3 luồng + soft limiter + ducking + nối nền qua freeze-frame |
+| `crates/core-demux` | Demux FFmpeg (`ori/audio_ori.wav`, `ori/video_ori.mp4`, frames), tách 2 stem UVR MDX-Net (`ort` + `rustfft`), mix 3 luồng + soft limiter + ducking + nối nền qua freeze-frame; `build_dub_mix` được pipeline `--cli` dùng để xuất track Thuyết minh stereo |
 | `crates/desktop-app` | Binary `vision-sub-studio` (Axum Web-UI + `rust-embed` + chế độ `--cli`) |
 | `frontend/` | Giao diện Web Hybrid FSD + Atomic Design + SCSS Glassmorphism (`esbuild` + `sass`) |
 | `genres/` | Gói cấu hình thể loại động `.toml` |
@@ -41,6 +41,7 @@ cargo audit
 cargo run -p core-demux --release --bin demux -- --input input/S02E001.mp4 --output output
 
 # Chạy CLI test trên thư mục input -> output
+# (track Thuyết minh trong .mkv = mix 3 luồng stereo từ core-demux, dùng cache stem trong .tmp_<stem>/Audio/)
 cargo run --package desktop-app -- --cli --input input/S02E001.mp4 --output output --genre xianxia_tutien
 ```
 

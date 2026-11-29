@@ -7,6 +7,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
+use core_demux::{MixConfig, build_dub_mix};
 use core_ingestion::{
     chunk_cues_into_scenes_with_limit, detect_scene_cuts, extract_audio_16khz_mono,
     extract_keyframe, probe_duration_ms,
@@ -775,12 +776,19 @@ async fn process_video_pipeline(
             let mux_tmp_dir = tmp_dir.join("Muxing");
             let stretched_video =
                 stretch_video_if_needed(video_path, &freezes, &mux_tmp_dir, stem)?;
+            let dubbed_track = build_dub_track(
+                video_path,
+                &tmp_dir,
+                align_aac_opt.as_deref(),
+                &freezes,
+                opts,
+            )?;
             let mkvmerge_bin = resolve_mkvmerge(opts.mkvmerge_path.as_deref());
             mux_to_mkv(
                 &mkvmerge_bin,
                 &output_mkv,
                 &stretched_video,
-                align_aac_opt.as_deref(),
+                dubbed_track.as_deref(),
                 &tmp_vi_vtt,
                 Some(&tmp_zh_vtt),
             )?;
@@ -796,6 +804,39 @@ async fn process_video_pipeline(
     let vtt_out = output_dir.join(format!("{}.vi.vtt", stem));
     std::fs::copy(&tmp_vi_vtt, &vtt_out)?;
     Ok((vtt_out, final_cues))
+}
+
+/// Build (or reuse) the 3-stream dub mix (`dub + vocals + background`, ducking + limiter) so the
+/// muxed `.mkv` carries the mixed track instead of the dry `align.aac`.
+fn build_dub_track(
+    video_path: &Path,
+    tmp_dir: &Path,
+    align_aac: Option<&Path>,
+    freezes: &[core_tts::VideoFreezeSegment],
+    opts: &PipelineOptions,
+) -> anyhow::Result<Option<PathBuf>> {
+    let Some(aac) = align_aac.filter(|path| path.exists()) else {
+        return Ok(None);
+    };
+
+    let cached = tmp_dir.join("Audio").join("mix.aac");
+    if cached.exists() && !opts.force_mux && !opts.force_tts {
+        tracing::info!("[MIX] Dùng lại mix 3 luồng: {}", cached.display());
+        return Ok(Some(cached));
+    }
+
+    tracing::info!("[MIX] Phối 3 luồng: thuyết minh + giọng gốc + nhạc nền");
+    let out = build_dub_mix(
+        video_path,
+        tmp_dir,
+        Some(aac),
+        freezes,
+        None,
+        opts.tts_threads,
+        &MixConfig::default(),
+        false,
+    )?;
+    Ok(Some(out.mix_aac))
 }
 
 async fn health_check(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {

@@ -17,6 +17,7 @@ core-vlm.workspace = true
 core-qa.workspace = true
 core-tts.workspace = true
 core-muxing.workspace = true
+core-demux.workspace = true
 toml.workspace = true
 tokio.workspace = true
 axum.workspace = true
