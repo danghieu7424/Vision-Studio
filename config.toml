@@ -14,6 +14,7 @@ output = "output"
 # genre = "modern_youth"
 # genre = "historical_drama"
 # genre = "xianxia_tutien"
+# genre = "urban_guardian_romance"
 genre = "urban_supernatural"
 
 [ocr]
@@ -36,7 +37,7 @@ whisper_enabled = false
 # Dùng Sherpa SenseVoice làm ASR đối chiếu độc lập; không gộp cue Sherpa vào phụ đề.
 sherpa_enabled = true
 # Để trống để SenseVoice tự nhận diện; có thể đặt "en" nếu audio là tiếng Anh.
-sherpa_language = ""
+sherpa_language = "zh"
 
 [vlm]
 # Backend: "auto" (ưu tiên Gemini nếu có key trong .key.env/.env), "gemini", "openai", "ollama", "fallback"

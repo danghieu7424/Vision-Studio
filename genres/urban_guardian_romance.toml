@@ -1,0 +1,35 @@
+[meta]
+genre_id = "urban_guardian_romance"
+display_name = "Đô Thị Hiện Đại / Đại Thúc - Thiếu Nữ / Thanh Xuân"
+style_guide = "Văn phong hiện đại, tự nhiên, đời thường và giàu cảm xúc. Giữ đúng sắc thái xưng hô 'chú - cháu' hoặc 'chú - nhóc' khi nữ chính gọi nam chính là '大叔' (chú) và nam chính đóng vai trò người giám hộ; chỉ chuyển sang 'chú - em' khi ngữ cảnh thể hiện rõ sự rung động tình cảm. Tuyệt đối không dùng từ ngữ cổ trang."
+
+[default_archetypes]
+"Đại thúc / Người giám hộ -> Thiếu nữ (đời thường)" = { self = ["chú", "tôi"], target = ["cháu", "nhóc", "con bé", "Tiểu Ái"], forbidden = ["ta", "ngươi", "nàng", "thiếp", "bổn tọa"] }
+"Đại thúc -> Thiếu nữ (khi nảy sinh tình cảm)" = { self = ["chú", "anh"], target = ["em", "nhóc", "Tiểu Ái"], forbidden = ["ta", "nàng", "thiếp", "nương tử"] }
+"Thiếu nữ -> Đại thúc / Người giám hộ" = { self = ["cháu", "em"], target = ["chú"], forbidden = ["thiếp", "chàng", "phu quân", "bệ hạ"] }
+"Nam chính -> Chị gái hàng xóm (Bạch nguyệt quang)" = { self = ["em"], target = ["chị"], forbidden = ["đệ", "tỷ", "nàng", "thiếp"] }
+"Chị gái hàng xóm -> Nam chính" = { self = ["chị"], target = ["em", "Tranh Tranh"], forbidden = ["tỷ", "đệ", "chàng"] }
+"Phụ huynh / Người giám hộ -> Giáo viên" = { self = ["tôi"], target = ["thầy", "cô", "giáo viên"], forbidden = ["tại hạ", "tiên sinh", "đại nhân"] }
+"Giáo viên -> Phụ huynh / Học sinh" = { self = ["tôi", "thầy", "cô"], target = ["anh", "phụ huynh", "em"], forbidden = ["đồ nhi", "các hạ", "bổn tọa"] }
+"Bạn học -> Bạn học" = { self = ["tớ", "mình", "tao"], target = ["cậu", "bạn", "mày"], forbidden = ["đạo hữu", "huynh", "đệ"] }
+
+[glossary]
+"橙橙" = "Tranh Tranh"
+"筱爱" = "Tiểu Ái"
+"小爱" = "Tiểu Ái"
+"大叔" = "Chú"
+"白月光" = "Bạch nguyệt quang"
+"邻家姐姐" = "Chị hàng xóm"
+"家长会" = "Họp phụ huynh"
+"收养" = "Nhận nuôi"
+"监护人" = "Người giám hộ"
+"百褶裙" = "Chân váy xếp ly"
+"内衣店" = "Cửa hàng nội y"
+
+[asr_homophone_traps]
+"小爱" = "Tiểu Ái (tên nữ chính 筱爱; ASR thường nhận nhầm đồng âm thành 小爱 — luôn giữ là tên riêng Tiểu Ái, không dịch nghĩa là 'tình yêu nhỏ')."
+"程程" = "Tranh Tranh (tên nam chính 橙橙; ASR dễ nhận nhầm thành 程程 hoặc 成成 — chuẩn hóa thành Tranh Tranh)."
+"成成" = "Tranh Tranh (lỗi ASR từ tên nam chính 橙橙)."
+"大叔" = "Chú (cách nữ chính gọi nam chính; dịch là 'chú', không dịch thành 'bác' hay 'ông chú' gây cảm giác quá già)."
+"带娃" = "Chăm nhóc / trông trẻ (cách nói đùa của nam chính khi chăm sóc nữ chính 18 tuổi; không dịch cứng nhắc thành 'bế em bé')."
+"老师" = "Thầy / Cô giáo (bối cảnh trường học hiện đại; không đổi thành sư phụ)."
