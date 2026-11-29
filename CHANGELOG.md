@@ -2,6 +2,11 @@
 
 Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **VisionSub Studio** theo chuẩn [Keep a Changelog 1.1.0](https://keepachangelog.com/vi/1.1.0/).
 
+## [Unreleased]
+
+### Sửa
+- Sửa `desktop-app` mux MKV chỉ giữ một track audio `Thuyết minh` đã trộn và kéo timeline theo `freezes.json`; giọng gốc vẫn được giữ bên trong mix theo `original_vocal_volume`, không còn mux thêm track audio nguồn ở âm lượng đầy đủ.
+
 ## [0.6.0] — 2026-11-29
 
 ### Thêm

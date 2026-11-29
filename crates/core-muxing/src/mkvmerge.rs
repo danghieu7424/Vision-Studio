@@ -48,7 +48,7 @@ pub fn mux_to_mkv(
             "1:no",
         ]);
     } else {
-        tracing::info!("[MUX] Bỏ track âm thanh gốc khỏi .mkv (original_vocal_volume = 0)");
+        tracing::info!("[MUX] Không đưa track audio nguồn riêng vào file .mkv");
         cmd.arg("--no-audio");
     }
     cmd.arg(video_input);
