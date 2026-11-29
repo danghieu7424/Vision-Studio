@@ -815,7 +815,11 @@ async fn process_video_pipeline(
         let mux_tmp_dir = tmp_dir.join("Muxing");
         // Chỉ tái dùng .mkv cũ khi nó được mux với đúng cấu hình [mix] hiện tại.
         let mux_stamp = mux_tmp_dir.join("mux_stamp.json");
-        if !output_mkv.exists() || opts.force_mux || !mix_cache_matches(&mux_stamp, &opts.mix) {
+        let keep_original_audio = opts.mix.original_vocal_volume > 0.0;
+        if !output_mkv.exists()
+            || opts.force_mux
+            || !mux_cache_matches(&mux_stamp, &opts.mix, keep_original_audio)
+        {
             let stretched_video =
                 stretch_video_if_needed(video_path, &freezes, &mux_tmp_dir, stem)?;
             let dubbed_track = build_dub_track(
@@ -828,7 +832,6 @@ async fn process_video_pipeline(
             )?;
             let mkvmerge_bin = resolve_mkvmerge(opts.mkvmerge_path.as_deref());
             // Người dùng đã tắt hẳn giọng gốc trong mix -> không đóng gói track "Âm thanh gốc" nữa.
-            let keep_original_audio = opts.mix.original_vocal_volume > 0.0;
             mux_to_mkv(
                 &mkvmerge_bin,
                 &output_mkv,
@@ -838,7 +841,7 @@ async fn process_video_pipeline(
                 Some(&tmp_zh_vtt),
                 keep_original_audio,
             )?;
-            write_mix_stamp(&mux_stamp, &opts.mix)?;
+            write_mux_stamp(&mux_stamp, &opts.mix, keep_original_audio)?;
         } else {
             tracing::info!("[CACHE HIT] Output MKV exists: {}", output_mkv.display());
         }
@@ -905,13 +908,21 @@ fn build_dub_track(
 
 /// Remember the `[mix]` settings a `.mkv` was muxed with, so later runs can tell when the
 /// cached output no longer matches `config.toml`.
-fn write_mix_stamp(path: &Path, mix: &MixConfig) -> anyhow::Result<()> {
+const MUX_STAMP_VERSION: u32 = 2;
+
+/// Write the inputs that affect the MKV track layout as well as the mix settings.
+///
+/// The version forces one rebuild after changing muxing semantics, which prevents an
+/// older MKV (possibly containing the original audio track) from being reused forever.
+fn write_mux_stamp(path: &Path, mix: &MixConfig, keep_original_audio: bool) -> anyhow::Result<()> {
     let stamp = serde_json::json!({
+        "version": MUX_STAMP_VERSION,
         "dub_volume": mix.dub_volume,
         "original_vocal_volume": mix.original_vocal_volume,
         "background_volume": mix.background_volume,
         "ducking": mix.ducking,
         "duck_volume": mix.duck_volume,
+        "keep_original_audio": keep_original_audio,
     });
     std::fs::write(path, serde_json::to_string_pretty(&stamp)?)?;
     Ok(())
@@ -936,6 +947,25 @@ fn mix_cache_matches(stats_path: &Path, mix: &MixConfig) -> bool {
         && close("background_volume", mix.background_volume)
         && close("duck_volume", mix.duck_volume)
         && stats.get("ducking").and_then(|value| value.as_bool()) == Some(mix.ducking)
+}
+
+/// True when the cached MKV was muxed with the current mix settings and track layout.
+fn mux_cache_matches(stamp_path: &Path, mix: &MixConfig, keep_original_audio: bool) -> bool {
+    let Ok(text) = std::fs::read_to_string(stamp_path) else {
+        return false;
+    };
+    let Ok(stamp) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return false;
+    };
+    if stamp.get("version").and_then(serde_json::Value::as_u64) != Some(MUX_STAMP_VERSION as u64)
+        || stamp
+            .get("keep_original_audio")
+            .and_then(serde_json::Value::as_bool)
+            != Some(keep_original_audio)
+    {
+        return false;
+    }
+    mix_cache_matches(stamp_path, mix)
 }
 
 async fn health_check(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {

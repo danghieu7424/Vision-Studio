@@ -52,9 +52,9 @@ only_mkv_in_output = true
 dub_volume = 1.2
 # Giọng gốc giữ lại để phòng thu vẫn tự nhiên. Đặt 0 = bỏ hẳn giọng gốc khỏi mix
 # và không đóng gói track "Âm thanh gốc" vào .mkv nữa.
-original_vocal_volume = 0.0
+original_vocal_volume = 0.10
 # Nhạc nền + tiếng động gốc
-background_volume = 1.0
+background_volume = 0.8
 # Tự động hạ nhạc nền khi có thoại (sidechain-style ducking)
 ducking = false
 duck_volume = 0.85
