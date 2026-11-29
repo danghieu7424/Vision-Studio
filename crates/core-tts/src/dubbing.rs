@@ -1,7 +1,7 @@
 //! In-RAM Vietnamese TTS dubbing pipeline (`Trúc Ly` via VieNeu v3-Turbo ONNX)
-//! with 1.3x max WSOLA speed-up, video-freeze stretch segments, and `.tmp_<name>/TTS/{Batch,align.aac,tts_align.log}`.
+//! with 1.3x max FFmpeg atempo speed-up, video-freeze stretch segments, and `.tmp_<name>/TTS/{Batch,align.aac,tts_align.log}`.
 
-use crate::core::dsp::{f32_to_i16_pcm, trim_and_fade, vocal_clarity_filter, wsola_time_stretch};
+use crate::core::dsp::{f32_to_i16_pcm, trim_and_fade, vocal_clarity_filter};
 use crate::core::events::EventCallback;
 use crate::core::normalizer::normalize;
 use crate::engine::{G2pWorker, VietNEUTurboEngine, ensure_v3turbo_models};
@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 use core_types::{FinalSubtitleCue, RawSubtitleCue};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -174,7 +174,7 @@ pub fn synthesize_aligned_dub(
         voice
     );
 
-    for cue in dialogue_cues {
+    for (cue_index, cue) in dialogue_cues.iter().enumerate() {
         let clean_text = cue
             .vi_text
             .replace("<i>", "")
@@ -192,15 +192,27 @@ pub fn synthesize_aligned_dub(
             .synthesize(&phonemes, voice)
             .with_context(|| format!("TTS synthesis failed for cue {}", cue.id))?;
         let trimmed = trim_and_fade(&raw_f32, SAMPLE_RATE, -45.0, 0.04, 0.015);
-        let clarified = vocal_clarity_filter(&trimmed, SAMPLE_RATE, 85.0, 11000.0, 0.7);
+        let clarified = vocal_clarity_filter(&trimmed, SAMPLE_RATE, 60.0, 22000.0, 1.0);
         let raw_tts_ms = ((clarified.len() as u64) * 1000) / SAMPLE_RATE as u64;
 
-        let (aligned_start, aligned_end, speed, freeze_ms) =
-            plan_cue_alignment(cue.start_ms, cue.end_ms, raw_tts_ms, cumulative_freeze_ms);
+        // Match TTS1: use the natural gap before the next cue (leaving 60ms breathing room)
+        // before compressing speech or asking the video timeline for a freeze.
+        let next_cue_start = dialogue_cues
+            .get(cue_index + 1)
+            .map(|next| next.start_ms.saturating_sub(60));
+        let available_end_ms = next_cue_start
+            .filter(|&next_start| next_start > cue.start_ms)
+            .map_or(cue.end_ms, |next_start| cue.end_ms.max(next_start));
+        let (aligned_start, aligned_end, speed, freeze_ms) = plan_cue_alignment(
+            cue.start_ms,
+            available_end_ms,
+            raw_tts_ms,
+            cumulative_freeze_ms,
+        );
 
         let final_f32 = if (speed - 1.0).abs() > 0.01 {
             let target_len = ((clarified.len() as f64) / speed).round().max(1.0) as usize;
-            wsola_time_stretch(&clarified, target_len, SAMPLE_RATE)
+            ffmpeg_atempo_time_stretch(&clarified, speed, target_len)?
         } else {
             clarified
         };
@@ -314,6 +326,55 @@ fn encode_pcm_pipe_to_aac(samples: &[i16], out_aac: &Path) -> Result<()> {
     Ok(())
 }
 
+fn ffmpeg_atempo_time_stretch(samples: &[f32], speed: f64, target_len: usize) -> Result<Vec<f32>> {
+    let mut child = Command::new("ffmpeg")
+        .args([
+            "-v", "error", "-f", "f32le", "-ar", "48000", "-ac", "1", "-i", "pipe:0", "-af",
+        ])
+        .arg(format!("atempo={speed:.8}"))
+        .args(["-f", "f32le", "-acodec", "pcm_f32le", "pipe:1"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .context("Failed to spawn ffmpeg for TTS atempo time-stretch")?;
+
+    let mut stdout = child
+        .stdout
+        .take()
+        .context("Failed to capture ffmpeg atempo output")?;
+    let reader = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        stdout.read_to_end(&mut bytes).map(|_| bytes)
+    });
+    {
+        let mut stdin = child
+            .stdin
+            .take()
+            .context("Failed to open ffmpeg atempo input")?;
+        let mut bytes = Vec::with_capacity(samples.len() * 4);
+        for &sample in samples {
+            bytes.extend_from_slice(&sample.to_le_bytes());
+        }
+        stdin.write_all(&bytes)?;
+    }
+    let status = child.wait()?;
+    let bytes = reader
+        .join()
+        .map_err(|_| anyhow::anyhow!("ffmpeg atempo output reader panicked"))??;
+    if !status.success() {
+        anyhow::bail!("ffmpeg atempo time-stretch failed with status {status}");
+    }
+
+    let (samples_bytes, _) = bytes.as_chunks::<4>();
+    let mut output: Vec<f32> = samples_bytes
+        .iter()
+        .map(|chunk| f32::from_le_bytes(*chunk))
+        .collect();
+    output.resize(target_len, 0.0);
+    Ok(output)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -329,6 +390,11 @@ mod tests {
         let (_, _, sp2, f2) = plan_cue_alignment(1000, 3000, 2500, 0);
         assert_eq!(f2, 0);
         assert!((sp2 - 1.25).abs() < 1e-6);
+
+        // Natural silence before the next cue can be passed as a wider slot, reducing compression.
+        let (_, _, sp_gap, f_gap) = plan_cue_alignment(1000, 2940, 2500, 0);
+        assert_eq!(f_gap, 0);
+        assert!((sp_gap - (2500.0 / 1940.0)).abs() < 1e-6);
 
         // 3900ms in 2000ms slot -> capped at 1.3x (3000ms) -> 1000ms video freeze!
         let (s3, e3, sp3, f3) = plan_cue_alignment(1000, 3000, 3900, 0);

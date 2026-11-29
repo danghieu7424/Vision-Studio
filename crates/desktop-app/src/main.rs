@@ -815,9 +815,9 @@ async fn process_video_pipeline(
         let mux_tmp_dir = tmp_dir.join("Muxing");
         // Chỉ tái dùng .mkv cũ khi nó được mux với đúng cấu hình [mix] hiện tại.
         let mux_stamp = mux_tmp_dir.join("mux_stamp.json");
-        // The original vocal/background are already folded into the single, freeze-aligned
-        // mix track. Never mux the source video's full-volume audio as a second track.
-        let keep_original_audio = false;
+        // Keep the freeze-aligned source audio as an optional non-default track. The dubbed
+        // mix remains the default track and already contains the configured original-vocal gain.
+        let keep_original_audio = true;
         if !output_mkv.exists()
             || opts.force_mux
             || !mux_cache_matches(&mux_stamp, &opts.mix, keep_original_audio)

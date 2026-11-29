@@ -5,7 +5,9 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 ## [Unreleased]
 
 ### Sửa
-- Sửa `desktop-app` mux MKV chỉ giữ một track audio `Thuyết minh` đã trộn và kéo timeline theo `freezes.json`; giọng gốc vẫn được giữ bên trong mix theo `original_vocal_volume`, không còn mux thêm track audio nguồn ở âm lượng đầy đủ.
+- Khôi phục track audio gốc (không mặc định) trong MKV, đồng bộ theo video đã kéo dãn bởi `freezes.json`; track `Thuyết minh` vẫn là bản mix mặc định.
+- Đổi căn tốc độ TTS sang FFmpeg `atempo`, giữ giọng nguyên bản ở tốc độ 1x khi còn khoảng trống giữa các cue và chỉ nén khi cần, theo hướng của `reference/TTS1`.
+- Khớp bộ lọc TTS với tham chiếu `reference/TTS1` (60 Hz–22 kHz) để không làm tối tiếng bằng cách cắt dải cao ở 11 kHz.
 
 ## [0.6.0] — 2026-11-29
 
