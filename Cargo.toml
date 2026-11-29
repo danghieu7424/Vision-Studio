@@ -7,6 +7,8 @@ members = [
     "crates/core-ontology",
     "crates/core-vlm",
     "crates/core-qa",
+    "crates/core-tts",
+    "crates/core-muxing",
     "crates/desktop-app",
 ]
 
@@ -37,6 +39,14 @@ whisper-rs = "0.16"
 base64 = "0.22"
 pure-onnx-ocr = "0.3.2"
 image = "0.25"
+ort = { version = "=2.0.0-rc.11", features = ["directml", "load-dynamic"] }
+ndarray = "0.17"
+ndarray-npy = "0.11"
+hf-hub = "0.4"
+tokenizers = "0.21"
+lazy_static = "1.5"
+rand = "0.8"
+rand_distr = "0.4"
 
 core-types = { path = "crates/core-types" }
 core-ingestion = { path = "crates/core-ingestion" }
@@ -44,6 +54,8 @@ core-perception = { path = "crates/core-perception" }
 core-ontology = { path = "crates/core-ontology" }
 core-vlm = { path = "crates/core-vlm" }
 core-qa = { path = "crates/core-qa" }
+core-tts = { path = "crates/core-tts" }
+core-muxing = { path = "crates/core-muxing" }
 
 [profile.release]
 opt-level = 3

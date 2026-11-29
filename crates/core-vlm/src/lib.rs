@@ -11,6 +11,7 @@ use core_types::{FinalSubtitleCue, SceneChunk, SharedFrame, SpeechMode, Translat
 use serde::{Deserialize, Serialize};
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -119,23 +120,33 @@ impl VlmBackend for OllamaVlmBackend {
 }
 
 /// Google Gemini API multimodal backend (`gemini-2.5-flash`, `gemini-3-flash-preview`, etc.)
-/// with rate-limit pacing and automatic 429 backoff retries.
+/// with multi-key rotation, rate-limit pacing, and automatic 429 backoff retries.
 pub struct GeminiVlmBackend {
     client: reqwest::Client,
-    api_key: String,
+    api_keys: Vec<String>,
+    key_index: AtomicUsize,
     model: String,
     rate_limit_ms: u64,
 }
 
 impl GeminiVlmBackend {
     pub fn new(api_key: impl Into<String>, model: impl Into<String>, rate_limit_ms: u64) -> Self {
+        Self::new_with_keys(vec![api_key.into()], model, rate_limit_ms)
+    }
+
+    pub fn new_with_keys(
+        api_keys: Vec<String>,
+        model: impl Into<String>,
+        rate_limit_ms: u64,
+    ) -> Self {
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(180))
             .build()
             .unwrap_or_default();
         Self {
             client,
-            api_key: api_key.into(),
+            api_keys,
+            key_index: AtomicUsize::new(0),
             model: model.into(),
             rate_limit_ms,
         }
@@ -262,29 +273,50 @@ impl VlmBackend for GeminiVlmBackend {
                     ],
                 };
 
-                let backoff_secs = [15u64, 30, 60];
+                let max_attempts = self.api_keys.len().max(1) + 3;
                 let mut blocked_with_images = false;
-                for attempt in 0..=backoff_secs.len() {
+                for attempt in 0..max_attempts {
                     if self.rate_limit_ms > 0 {
                         tokio::time::sleep(Duration::from_millis(self.rate_limit_ms)).await;
                     }
+                    let cur_idx =
+                        self.key_index.load(Ordering::Relaxed) % self.api_keys.len().max(1);
+                    let active_key = &self.api_keys[cur_idx];
                     let resp = self
                         .client
                         .post(&url)
-                        .header("x-goog-api-key", &self.api_key)
+                        .header("x-goog-api-key", active_key)
                         .json(&body)
                         .send()
                         .await
                         .context("Failed to reach Gemini API")?;
 
                     let status = resp.status();
-                    if (status.as_u16() == 429 || status.as_u16() == 503)
-                        && attempt < backoff_secs.len()
-                    {
-                        let wait = backoff_secs[attempt];
+                    if status.as_u16() == 429 && attempt + 1 < max_attempts {
+                        if self.api_keys.len() > 1 {
+                            let next_idx = (cur_idx + 1) % self.api_keys.len();
+                            self.key_index.store(next_idx, Ordering::Relaxed);
+                            tracing::warn!(
+                                "Gemini key #{} hit HTTP 429; rotating to key #{}/{}",
+                                cur_idx + 1,
+                                next_idx + 1,
+                                self.api_keys.len()
+                            );
+                            tokio::time::sleep(Duration::from_secs(1)).await;
+                        } else {
+                            let wait = 15u64 * (1u64 << attempt.min(2));
+                            tracing::warn!(
+                                "Gemini API returned HTTP 429, waiting {}s before retry...",
+                                wait
+                            );
+                            tokio::time::sleep(Duration::from_secs(wait)).await;
+                        }
+                        continue;
+                    }
+                    if status.as_u16() == 503 && attempt + 1 < max_attempts {
+                        let wait = 15u64 * (1u64 << attempt.min(2));
                         tracing::warn!(
-                            "Gemini API returned HTTP {}, waiting {}s before retry...",
-                            status,
+                            "Gemini API returned HTTP 503, waiting {}s before retry...",
                             wait
                         );
                         tokio::time::sleep(Duration::from_secs(wait)).await;

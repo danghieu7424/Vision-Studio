@@ -1,0 +1,24 @@
+[package]
+name = "core-tts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+core-types.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+regex.workspace = true
+lazy_static.workspace = true
+ort.workspace = true
+ndarray.workspace = true
+ndarray-npy.workspace = true
+hf-hub.workspace = true
+tokenizers.workspace = true
+rand.workspace = true
+rand_distr.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

@@ -1,0 +1,10 @@
+[package]
+name = "core-muxing"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+core-tts.workspace = true
+anyhow.workspace = true
+tracing.workspace = true

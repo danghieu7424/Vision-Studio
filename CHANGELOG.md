@@ -2,6 +2,14 @@
 
 Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **VisionSub Studio** theo chuẩn [Keep a Changelog 1.1.0](https://keepachangelog.com/vi/1.1.0/).
 
+## [0.5.0] — 2026-11-29
+
+### Thêm
+- Thêm crate [core-tts](file:///c:/DATA/vision-sub-studio/crates/core-tts/src/lib.rs) tích hợp **VieNeu-TTS v3-Turbo ONNX** (giọng `Trúc Ly`) chạy tổng hợp và WSOLA time-stretching trên RAM (`models/TTS/`), giới hạn tốc độ tối đa `1.3x`, tự tính các điểm kéo dãn khung hình (`VideoFreezeSegment`) và xuất `.tmp_<base_name>/TTS/{Batch/dub_manifest.json, align.aac, tts_align.log}`.
+- Thêm crate [core-muxing](file:///c:/DATA/vision-sub-studio/crates/core-muxing/src/lib.rs) hỗ trợ kéo dãn video theo freeze-frame (`stretch_video_if_needed`) và đóng gói thành duy nhất 1 file `.mkv` bằng **MKVToolNix (`mkvmerge.exe`)** gồm: âm thanh gốc (`zho`), thuyết minh (`vie`, default), phụ đề Việt (`vie`, default) và phụ đề Trung (`zho`).
+- Thêm file cấu hình [config.toml](file:///c:/DATA/vision-sub-studio/config.toml) (có comment hướng dẫn, mặc định mọi trường, hỗ trợ cờ `force_ocr/asr/vlm/tts/mux` và chạy trực tiếp `vision-sub-studio.exe --cli`).
+- Hỗ trợ xoay vòng nhiều Gemini API key từ `.key.env` (`GEMINI_API_KEY_1..9`) tự động chuyển key khi gặp `HTTP 429`.
+
 ## [0.4.0] — 2026-11-29
 
 ### Thêm

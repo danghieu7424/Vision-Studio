@@ -1,0 +1,54 @@
+# ==============================================================================
+# VisionSub Studio — Cấu hình Pipeline tự động (thay thế cho cờ CLI dài)
+# Chạy mặc định: .\target\release\vision-sub-studio.exe --cli
+# Hoặc chỉ định file khác: .\target\release\vision-sub-studio.exe --cli --config my.toml
+# Mọi mục không khai báo sẽ tự động lấy giá trị mặc định.
+# ==============================================================================
+
+[paths]
+# Thư mục hoặc file video đầu vào (bắt buộc nếu không truyền --input)
+input = "input/S02E001.mp4"
+# Thư mục xuất thành phẩm (.mkv)
+output = "output"
+# Thể loại phim tương ứng với file trong thư mục genres/*.toml
+genre = "xianxia_tutien"
+
+[ocr]
+# Vùng quét phụ đề thoại đáy màn hình: y_min,y_max,x_min,x_max (tỷ lệ 0.0 -> 1.0)
+subtitle_roi = "0.78,1.00,0.00,1.00"
+# Vùng quét caption thẻ tên/địa danh: y_min,y_max,x_min,x_max
+caption_roi = "0.05,0.72,0.00,1.00"
+subtitle_fps = 10
+caption_fps = 5
+
+[vlm]
+# Backend: "auto" (ưu tiên Gemini nếu có key trong .key.env/.env), "gemini", "openai", "ollama", "fallback"
+backend = "auto"
+# Model VLM (account cũ: "gemini-2.5-flash" / "gemini-2.5-flash-lite"; account mới: "gemini-3-flash-preview")
+model = "gemini-2.5-flash-lite"
+# Độ trễ tối thiểu giữa các request API (ms) để tránh chạm giới hạn RPM
+rate_limit_ms = 4500
+
+[tts]
+# Bật/tắt lồng tiếng TTS tiếng Việt
+enabled = true
+# Tên giọng đọc trong voices_v3_turbo.json
+voice = "Trúc Ly"
+# Số luồng CPU cho ONNX TTS
+threads = 4
+
+[muxing]
+# Bật/tắt đóng gói thành 1 file .mkv bằng MKVToolNix
+enabled = true
+# Đường dẫn tới mkvmerge.exe (để trống nếu đã có trong PATH hoặc cài mặc định ở Program Files)
+mkvmerge_path = "C:\\Program Files\\MKVToolNix\\mkvmerge.exe"
+# Nếu true: trong thư mục output chỉ giữ duy nhất file .mkv; nếu false: xuất kèm .vi.vtt ra output/
+only_mkv_in_output = true
+
+[stages]
+# Đặt true nếu muốn chạy lại bước đó (bỏ qua cache trong .tmp_<tên_video>/)
+force_ocr = false
+force_asr = false
+force_vlm = false
+force_tts = false
+force_mux = false

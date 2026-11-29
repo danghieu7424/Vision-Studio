@@ -11,6 +11,7 @@ use core_ingestion::{
     chunk_cues_into_scenes_with_limit, detect_scene_cuts, extract_audio_16khz_mono,
     extract_keyframe, probe_duration_ms,
 };
+use core_muxing::{mux_to_mkv, resolve_mkvmerge, stretch_video_if_needed};
 use core_ontology::{DirectedRelationshipGraph, GenreProfile};
 use core_perception::{
     enrich_cues_with_audio_dsp,
@@ -20,6 +21,7 @@ use core_perception::{
     transcribe_wav_with_whisper,
 };
 use core_qa::export_vi_vtt;
+use core_tts::synthesize_aligned_dub;
 use core_types::{DirectedPronounEdge, FinalSubtitleCue, RawSubtitleCue};
 use core_vlm::{
     GeminiVlmBackend, GlossaryFallbackBackend, OllamaVlmBackend, OpenAiCompatibleBackend,
@@ -125,6 +127,89 @@ enum BackendKind {
     Fallback,
 }
 
+#[derive(Debug, Deserialize, Default)]
+#[serde(default)]
+struct AppConfig {
+    paths: PathsConfig,
+    ocr: OcrSectionConfig,
+    vlm: VlmSectionConfig,
+    tts: TtsSectionConfig,
+    muxing: MuxingSectionConfig,
+    stages: StagesSectionConfig,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(default)]
+struct PathsConfig {
+    input: Option<String>,
+    output: Option<String>,
+    genre: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(default)]
+struct OcrSectionConfig {
+    subtitle_roi: Option<String>,
+    caption_roi: Option<String>,
+    subtitle_fps: Option<u32>,
+    caption_fps: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(default)]
+struct VlmSectionConfig {
+    backend: Option<String>,
+    model: Option<String>,
+    api_base: Option<String>,
+    rate_limit_ms: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(default)]
+struct TtsSectionConfig {
+    enabled: bool,
+    voice: String,
+    threads: usize,
+}
+
+impl Default for TtsSectionConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            voice: "Trúc Ly".to_string(),
+            threads: 4,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(default)]
+struct MuxingSectionConfig {
+    enabled: bool,
+    mkvmerge_path: Option<String>,
+    only_mkv_in_output: bool,
+}
+
+impl Default for MuxingSectionConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            mkvmerge_path: None,
+            only_mkv_in_output: true,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(default)]
+struct StagesSectionConfig {
+    force_ocr: bool,
+    force_asr: bool,
+    force_vlm: bool,
+    force_tts: bool,
+    force_mux: bool,
+}
+
 #[derive(Clone)]
 struct PipelineOptions {
     backend: BackendKind,
@@ -132,12 +217,45 @@ struct PipelineOptions {
     api_base: Option<String>,
     rate_limit_ms: u64,
     roi_cfg: OcrRoiConfig,
+    tts_enabled: bool,
+    tts_voice: String,
+    tts_threads: usize,
+    mux_enabled: bool,
+    mkvmerge_path: Option<PathBuf>,
+    only_mkv_in_output: bool,
+    force_ocr: bool,
+    force_asr: bool,
+    force_vlm: bool,
+    force_tts: bool,
+    force_mux: bool,
 }
 
-fn load_dotenv_map() -> HashMap<String, String> {
-    let mut map = HashMap::new();
-    let Ok(content) = std::fs::read_to_string(".env") else {
-        return map;
+impl Default for PipelineOptions {
+    fn default() -> Self {
+        Self {
+            backend: BackendKind::Auto,
+            model: None,
+            api_base: None,
+            rate_limit_ms: 4500,
+            roi_cfg: OcrRoiConfig::default(),
+            tts_enabled: true,
+            tts_voice: "Trúc Ly".to_string(),
+            tts_threads: 4,
+            mux_enabled: true,
+            mkvmerge_path: None,
+            only_mkv_in_output: true,
+            force_ocr: false,
+            force_asr: false,
+            force_vlm: false,
+            force_tts: false,
+            force_mux: false,
+        }
+    }
+}
+
+fn load_env_file_into(path: &str, map: &mut HashMap<String, String>) {
+    let Ok(content) = std::fs::read_to_string(path) else {
+        return;
     };
     for line in content.lines() {
         let trimmed = line.trim();
@@ -152,7 +270,34 @@ fn load_dotenv_map() -> HashMap<String, String> {
             }
         }
     }
+}
+
+fn load_dotenv_map() -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    load_env_file_into(".env", &mut map);
+    load_env_file_into(".key.env", &mut map);
     map
+}
+
+fn collect_gemini_keys(dotenv: &HashMap<String, String>) -> Vec<String> {
+    let mut keys = Vec::new();
+    if let Ok(env_k) = std::env::var("GEMINI_API_KEY")
+        && !env_k.trim().is_empty()
+    {
+        keys.push(env_k.trim().to_string());
+    }
+    let mut numbered: Vec<(String, String)> = dotenv
+        .iter()
+        .filter(|(k, _)| k.starts_with("GEMINI_API_KEY"))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    numbered.sort_by(|a, b| a.0.cmp(&b.0));
+    for (_, val) in numbered {
+        if !val.trim().is_empty() && !keys.contains(&val) {
+            keys.push(val);
+        }
+    }
+    keys
 }
 
 fn get_secret(dotenv: &HashMap<String, String>, key: &str) -> Option<String> {
@@ -162,15 +307,78 @@ fn get_secret(dotenv: &HashMap<String, String>, key: &str) -> Option<String> {
         .or_else(|| dotenv.get(key).cloned())
 }
 
+fn parse_backend_kind(s: &str) -> BackendKind {
+    match s.to_ascii_lowercase().as_str() {
+        "gemini" => BackendKind::Gemini,
+        "openai" => BackendKind::OpenAi,
+        "ollama" => BackendKind::Ollama,
+        "fallback" => BackendKind::Fallback,
+        _ => BackendKind::Auto,
+    }
+}
+
 async fn run_cli_mode(args: &[String]) -> anyhow::Result<()> {
-    let mut input_path: Option<PathBuf> = None;
-    let mut output_dir: PathBuf = PathBuf::from("output");
-    let mut genre_id = String::from("xianxia_tutien");
-    let mut backend = BackendKind::Auto;
-    let mut model: Option<String> = None;
-    let mut api_base: Option<String> = None;
-    let mut rate_limit_ms: u64 = 4500;
-    let mut roi_cfg = OcrRoiConfig::default();
+    let mut config_path = PathBuf::from("config.toml");
+    for idx in 0..args.len() {
+        if (args[idx] == "--config" || args[idx] == "-c") && idx + 1 < args.len() {
+            config_path = PathBuf::from(&args[idx + 1]);
+        }
+    }
+
+    let cfg: AppConfig = if config_path.exists() {
+        let raw = std::fs::read_to_string(&config_path)?;
+        tracing::info!("Loaded configuration from '{}'", config_path.display());
+        toml::from_str(&raw)?
+    } else {
+        AppConfig::default()
+    };
+
+    let mut input_path: Option<PathBuf> = cfg.paths.input.as_deref().map(PathBuf::from);
+    let mut output_dir: PathBuf = PathBuf::from(cfg.paths.output.as_deref().unwrap_or("output"));
+    let mut genre_id = cfg
+        .paths
+        .genre
+        .clone()
+        .unwrap_or_else(|| "xianxia_tutien".to_string());
+
+    let mut opts = PipelineOptions {
+        backend: cfg
+            .vlm
+            .backend
+            .as_deref()
+            .map(parse_backend_kind)
+            .unwrap_or(BackendKind::Auto),
+        model: cfg.vlm.model.clone(),
+        api_base: cfg.vlm.api_base.clone(),
+        rate_limit_ms: cfg.vlm.rate_limit_ms.unwrap_or(4500),
+        roi_cfg: OcrRoiConfig {
+            subtitle_roi: cfg
+                .ocr
+                .subtitle_roi
+                .as_deref()
+                .and_then(NormalizedRoi::parse)
+                .unwrap_or(OcrRoiConfig::default().subtitle_roi),
+            caption_roi: cfg
+                .ocr
+                .caption_roi
+                .as_deref()
+                .and_then(NormalizedRoi::parse)
+                .unwrap_or(OcrRoiConfig::default().caption_roi),
+            subtitle_fps: cfg.ocr.subtitle_fps.unwrap_or(10),
+            caption_fps: cfg.ocr.caption_fps.unwrap_or(5),
+        },
+        tts_enabled: cfg.tts.enabled,
+        tts_voice: cfg.tts.voice,
+        tts_threads: cfg.tts.threads,
+        mux_enabled: cfg.muxing.enabled,
+        mkvmerge_path: cfg.muxing.mkvmerge_path.as_deref().map(PathBuf::from),
+        only_mkv_in_output: cfg.muxing.only_mkv_in_output,
+        force_ocr: cfg.stages.force_ocr,
+        force_asr: cfg.stages.force_asr,
+        force_vlm: cfg.stages.force_vlm,
+        force_tts: cfg.stages.force_tts,
+        force_mux: cfg.stages.force_mux,
+    };
 
     let mut i = 0;
     while i < args.len() {
@@ -188,50 +396,55 @@ async fn run_cli_mode(args: &[String]) -> anyhow::Result<()> {
                 i += 2;
             }
             "--backend" | "-b" if i + 1 < args.len() => {
-                backend = match args[i + 1].to_ascii_lowercase().as_str() {
-                    "gemini" => BackendKind::Gemini,
-                    "openai" => BackendKind::OpenAi,
-                    "ollama" => BackendKind::Ollama,
-                    "fallback" => BackendKind::Fallback,
-                    _ => BackendKind::Auto,
-                };
+                opts.backend = parse_backend_kind(&args[i + 1]);
                 i += 2;
             }
             "--model" | "--ollama-model" if i + 1 < args.len() => {
-                model = Some(args[i + 1].clone());
+                opts.model = Some(args[i + 1].clone());
                 i += 2;
             }
             "--api-base" if i + 1 < args.len() => {
-                api_base = Some(args[i + 1].clone());
+                opts.api_base = Some(args[i + 1].clone());
                 i += 2;
             }
             "--rate-limit-ms" if i + 1 < args.len() => {
                 if let Ok(ms) = args[i + 1].parse::<u64>() {
-                    rate_limit_ms = ms;
+                    opts.rate_limit_ms = ms;
                 }
                 i += 2;
             }
             "--subtitle-roi" if i + 1 < args.len() => {
-                roi_cfg.subtitle_roi = NormalizedRoi::parse(&args[i + 1]).ok_or_else(|| {
-                    anyhow::anyhow!("Invalid --subtitle-roi (expected y_min,y_max,x_min,x_max)")
-                })?;
+                opts.roi_cfg.subtitle_roi =
+                    NormalizedRoi::parse(&args[i + 1]).ok_or_else(|| {
+                        anyhow::anyhow!("Invalid --subtitle-roi (expected y_min,y_max,x_min,x_max)")
+                    })?;
                 i += 2;
             }
             "--caption-roi" if i + 1 < args.len() => {
-                roi_cfg.caption_roi = NormalizedRoi::parse(&args[i + 1]).ok_or_else(|| {
+                opts.roi_cfg.caption_roi = NormalizedRoi::parse(&args[i + 1]).ok_or_else(|| {
                     anyhow::anyhow!("Invalid --caption-roi (expected y_min,y_max,x_min,x_max)")
                 })?;
                 i += 2;
             }
+            "--no-tts" => {
+                opts.tts_enabled = false;
+                i += 1;
+            }
+            "--no-mux" => {
+                opts.mux_enabled = false;
+                i += 1;
+            }
             "--fallback" => {
-                backend = BackendKind::Fallback;
+                opts.backend = BackendKind::Fallback;
                 i += 1;
             }
             _ => i += 1,
         }
     }
 
-    let input = input_path.ok_or_else(|| anyhow::anyhow!("Missing --input <video_or_dir>"))?;
+    let input = input_path.ok_or_else(|| {
+        anyhow::anyhow!("Missing --input <video_or_dir> (or set [paths].input in config.toml)")
+    })?;
     let mut videos = Vec::new();
     if input.is_dir() {
         for entry in std::fs::read_dir(&input)? {
@@ -251,21 +464,14 @@ async fn run_cli_mode(args: &[String]) -> anyhow::Result<()> {
 
     let genre = load_genre_profile(&genre_id)?;
     let graph = DirectedRelationshipGraph::new();
-    let opts = PipelineOptions {
-        backend,
-        model,
-        api_base,
-        rate_limit_ms,
-        roi_cfg,
-    };
     for video in videos {
-        let (vtt_path, cues) =
+        let (out_path, cues) =
             process_video_pipeline(&video, &output_dir, &genre, &graph, &opts).await?;
         tracing::info!(
-            "Processed {} -> {} cues | VTT: {}",
+            "Processed {} -> {} cues | Output: {}",
             video.display(),
             cues.len(),
-            vtt_path.display()
+            out_path.display()
         );
     }
     Ok(())
@@ -289,12 +495,12 @@ fn build_vlm_backend(
     genre: &GenreProfile,
 ) -> anyhow::Result<(Box<dyn VlmBackend>, String, bool)> {
     let dotenv = load_dotenv_map();
-    let gemini_key = get_secret(&dotenv, "GEMINI_API_KEY");
+    let gemini_keys = collect_gemini_keys(&dotenv);
     let openai_key = get_secret(&dotenv, "OPENAI_API_KEY");
 
     let resolved = match opts.backend {
         BackendKind::Auto => {
-            if gemini_key.is_some() {
+            if !gemini_keys.is_empty() {
                 BackendKind::Gemini
             } else if openai_key.is_some() {
                 BackendKind::OpenAi
@@ -307,17 +513,21 @@ fn build_vlm_backend(
 
     match resolved {
         BackendKind::Gemini => {
-            let key = gemini_key.ok_or_else(|| {
-                anyhow::anyhow!("GEMINI_API_KEY not found in environment or .env")
-            })?;
+            if gemini_keys.is_empty() {
+                anyhow::bail!("No GEMINI_API_KEY* found in environment, .env, or .key.env");
+            }
+            tracing::info!(
+                "Loaded {} Gemini API key(s) for rotation",
+                gemini_keys.len()
+            );
             let model = opts
                 .model
                 .clone()
                 .or_else(|| get_secret(&dotenv, "GEMINI_MODEL"))
-                .unwrap_or_else(|| "gemini-2.5-flash".to_string());
+                .unwrap_or_else(|| "gemini-2.5-flash-lite".to_string());
             Ok((
-                Box::new(GeminiVlmBackend::new(
-                    key,
+                Box::new(GeminiVlmBackend::new_with_keys(
+                    gemini_keys,
                     model.clone(),
                     opts.rate_limit_ms,
                 )),
@@ -409,11 +619,14 @@ async fn process_video_pipeline(
     let ocr_cache = ocr_dir.join("ocr_cues.json");
     let merged_cache = tmp_dir.join("merged_cues.json");
 
-    let raw_cues: Vec<RawSubtitleCue> = if merged_cache.exists() {
+    let raw_cues: Vec<RawSubtitleCue> = if merged_cache.exists()
+        && !opts.force_ocr
+        && !opts.force_asr
+    {
         let txt = std::fs::read_to_string(&merged_cache)?;
         serde_json::from_str(&txt)?
     } else {
-        let ocr_cues = if ocr_cache.exists() {
+        let ocr_cues = if ocr_cache.exists() && !opts.force_ocr {
             let txt = std::fs::read_to_string(&ocr_cache)?;
             serde_json::from_str(&txt)?
         } else {
@@ -440,7 +653,7 @@ async fn process_video_pipeline(
             cues
         };
 
-        let asr_cues = if asr_cache.exists() {
+        let asr_cues = if asr_cache.exists() && !opts.force_asr {
             let txt = std::fs::read_to_string(&asr_cache)?;
             serde_json::from_str(&txt)?
         } else {
@@ -479,6 +692,7 @@ async fn process_video_pipeline(
     for scene in &scenes {
         let ckpt_path = vlm_dir.join(format!("scene_{:03}.json", scene.scene_index));
         if ckpt_path.exists()
+            && !opts.force_vlm
             && let Ok(txt) = std::fs::read_to_string(&ckpt_path)
             && let Ok(cached) = serde_json::from_str::<Vec<FinalSubtitleCue>>(&txt)
             && cached.len() == scene.cues.len()
@@ -505,10 +719,83 @@ async fn process_video_pipeline(
         all_final.extend(translated);
     }
 
-    let vtt_out = output_dir.join(format!("{}.vi.vtt", stem));
-    std::fs::write(&vtt_out, export_vi_vtt(&all_final, 42))?;
+    let tmp_vi_vtt = tmp_dir.join(format!("{}.vi.vtt", stem));
+    let tmp_zh_vtt = tmp_dir.join(format!("{}.zh.vtt", stem));
+    let mut final_cues = all_final;
+    let mut final_zh_cues = raw_cues.clone();
 
-    Ok((vtt_out, all_final))
+    let tts_dir = tmp_dir.join("TTS");
+    let mut align_aac_opt: Option<PathBuf> = None;
+    let mut freezes = Vec::new();
+
+    if opts.tts_enabled {
+        let tts_model_dir = models_dir.join("TTS");
+        let align_aac = tts_dir.join("align.aac");
+        let freezes_cache = tts_dir.join("freezes.json");
+        if align_aac.exists() && freezes_cache.exists() && !opts.force_tts {
+            tracing::info!(
+                "[CACHE HIT] TTS dubbing loaded from {}",
+                align_aac.display()
+            );
+            if let Ok(txt) = std::fs::read_to_string(&freezes_cache)
+                && let Ok(cached_freezes) = serde_json::from_str(&txt)
+            {
+                freezes = cached_freezes;
+            }
+            final_cues = core_tts::dubbing::shift_vi_cues(&final_cues, &freezes);
+            final_zh_cues = core_tts::dubbing::shift_zh_cues(&final_zh_cues, &freezes);
+            align_aac_opt = Some(align_aac);
+        } else {
+            let dub_out = synthesize_aligned_dub(
+                &final_cues,
+                &final_zh_cues,
+                &tts_model_dir,
+                &tts_dir,
+                &opts.tts_voice,
+                opts.tts_threads,
+                duration_ms,
+            )?;
+            std::fs::write(
+                &freezes_cache,
+                serde_json::to_string_pretty(&dub_out.freeze_segments)?,
+            )?;
+            freezes = dub_out.freeze_segments;
+            final_cues = dub_out.shifted_vi_cues;
+            final_zh_cues = dub_out.shifted_zh_cues;
+            align_aac_opt = Some(dub_out.align_aac_path);
+        }
+    }
+
+    std::fs::write(&tmp_vi_vtt, export_vi_vtt(&final_cues, 42))?;
+    std::fs::write(&tmp_zh_vtt, export_raw_vtt(&final_zh_cues))?;
+
+    if opts.mux_enabled {
+        let output_mkv = output_dir.join(format!("{}.mkv", stem));
+        if !output_mkv.exists() || opts.force_mux {
+            let mux_tmp_dir = tmp_dir.join("Muxing");
+            let stretched_video =
+                stretch_video_if_needed(video_path, &freezes, &mux_tmp_dir, stem)?;
+            let mkvmerge_bin = resolve_mkvmerge(opts.mkvmerge_path.as_deref());
+            mux_to_mkv(
+                &mkvmerge_bin,
+                &output_mkv,
+                &stretched_video,
+                align_aac_opt.as_deref(),
+                &tmp_vi_vtt,
+                Some(&tmp_zh_vtt),
+            )?;
+        } else {
+            tracing::info!("[CACHE HIT] Output MKV exists: {}", output_mkv.display());
+        }
+        if !opts.only_mkv_in_output {
+            std::fs::copy(&tmp_vi_vtt, output_dir.join(format!("{}.vi.vtt", stem)))?;
+        }
+        return Ok((output_mkv, final_cues));
+    }
+
+    let vtt_out = output_dir.join(format!("{}.vi.vtt", stem));
+    std::fs::copy(&tmp_vi_vtt, &vtt_out)?;
+    Ok((vtt_out, final_cues))
 }
 
 async fn health_check(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
@@ -576,11 +863,8 @@ async fn start_translation_job(
     let graph = state.graph.lock().unwrap().clone();
     let out_dir = PathBuf::from(payload.output_dir.as_deref().unwrap_or("output"));
     let opts = PipelineOptions {
-        backend: BackendKind::Auto,
         model: payload.ollama_model.clone(),
-        api_base: None,
-        rate_limit_ms: 4500,
-        roi_cfg: OcrRoiConfig::default(),
+        ..PipelineOptions::default()
     };
     match process_video_pipeline(
         Path::new(&payload.video_path),
