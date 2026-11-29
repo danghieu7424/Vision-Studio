@@ -7,13 +7,14 @@
 
 [paths]
 # Thư mục hoặc file video đầu vào (bắt buộc nếu không truyền --input)
-input = "input/S02E001.mp4"
+input = "input/第125集｜《溟渡收尸人》_BV1511yzJE9R.mp4"
 # Thư mục xuất thành phẩm (.mkv)
 output = "output"
 # Thể loại phim tương ứng với file trong thư mục genres/*.toml
 # genre = "modern_youth"
 # genre = "historical_drama"
-genre = "xianxia_tutien"
+# genre = "xianxia_tutien"
+genre = "urban_supernatural"
 
 [ocr]
 # Vùng quét phụ đề thoại đáy màn hình: y_min,y_max,x_min,x_max (tỷ lệ 0.0 -> 1.0)
@@ -54,7 +55,7 @@ dub_volume = 1.2
 # và không đóng gói track "Âm thanh gốc" vào .mkv nữa.
 original_vocal_volume = 0.10
 # Nhạc nền + tiếng động gốc
-background_volume = 0.8
+background_volume = 0.5
 # Tự động hạ nhạc nền khi có thoại (sidechain-style ducking)
 ducking = false
 duck_volume = 0.85
