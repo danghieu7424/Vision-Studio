@@ -4,15 +4,24 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 
 ## [Unreleased]
 
+## [0.7.1] — 2026-11-30
+
 ### Thêm
+- Thêm hồ sơ thể loại `urban_guardian_romance`.
+
+### Thay đổi
+- Nâng phiên bản workspace lên `0.7.1`.
+- Mặc định tắt Whisper qua `[asr].whisper_enabled` để giữ OCR làm mốc thời gian và tránh chạy ASR CPU kéo dài; bật lại khi cần Whisper căn/bổ sung thoại. Cập nhật model Gemini mặc định thành `gemini-3.5-flash-lite` cho project mới.
+
+## [0.7.0] — 2026-11-29
+
+### Thêm
+- Thêm hồ sơ thể loại `urban_supernatural` cho phim đô thị linh dị/huyền nghi, với quy tắc xưng hô hiện đại và glossary thuật ngữ siêu nhiên.
 - Bổ sung Sherpa SenseVoice độc lập cho luồng ASR, chạy trên vocals đã khử nhiễu; loại thẻ ngôn ngữ/cảm xúc và lưu chứng cứ riêng để đối chiếu OCR/Whisper mà không gộp hoặc sửa cue hiện có.
 - Thêm lọc OCR watermark/credit lặp theo thời gian, vị trí và ngữ cảnh khung hình; chỉ xóa chính xác dòng được phân loại overlay với độ tin cậy cao, giữ nguyên cue/lời thoại còn lại và xuất báo cáo kiểm tra.
 
 ### Thay đổi
-- Mặc định tắt Whisper qua `[asr].whisper_enabled` để giữ OCR làm mốc thời gian và tránh chạy ASR CPU kéo dài; bật lại khi cần Whisper căn/bổ sung thoại. Cập nhật model Gemini mặc định thành `gemini-3.5-flash-lite` cho project mới.
 - Nâng phiên bản workspace lên `0.7.0`; mở rộng vùng OCR caption đến ranh giới vùng subtitle để không bỏ sót overlay di chuyển.
-
-- Thêm hồ sơ thể loại `urban_supernatural` cho phim đô thị linh dị/huyền nghi, với quy tắc xưng hô hiện đại và glossary thuật ngữ siêu nhiên.
 
 ### Sửa
 - Sửa `core-vlm::parse_vlm_json_response` để đọc TOON có ID dạng `CUE[n]` và cột nhãn speech-mode tùy chọn; retry khi VLM trả cấu trúc không hợp lệ.
