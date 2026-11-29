@@ -2,6 +2,14 @@
 
 Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **VisionSub Studio** theo chuẩn [Keep a Changelog 1.1.0](https://keepachangelog.com/vi/1.1.0/).
 
+## [0.4.0] — 2026-11-29
+
+### Thêm
+- Tái cấu trúc `core-perception::ocr` thành các module độc lập: [ocr/shared.rs](file:///c:/DATA/vision-sub-studio/crates/core-perception/src/ocr/shared.rs), [ocr/subtitles.rs](file:///c:/DATA/vision-sub-studio/crates/core-perception/src/ocr/subtitles.rs), [ocr/captions.rs](file:///c:/DATA/vision-sub-studio/crates/core-perception/src/ocr/captions.rs), và [ocr/mod.rs](file:///c:/DATA/vision-sub-studio/crates/core-perception/src/ocr/mod.rs).
+- Nâng `SubtitleTracker` lên **10 fps** kèm nối khe hở che khuất (gap-bridging <= 200ms), bỏ phiếu ký tự đa khung hình (`vote_character_consensus`), bù biên thời gian ±50ms, và log tiến độ `%` theo frame.
+- Nâng `CaptionTracker` lên **5 fps** kèm lọc watermark 2-phase (`> 40%` tần suất xuất hiện) và hỗ trợ gom cột chữ viết dọc.
+- Xuất thêm các file kiểm tra trung gian `subtitles.zh.vtt`, `captions.zh.vtt` (trong `<input_dir>/.tmp_<base_name>/OCR/`) và `asr.zh.vtt` (trong `ASR/`).
+
 ## [0.3.0] — 2026-11-29
 
 ### Thêm

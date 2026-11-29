@@ -14,7 +14,9 @@ use core_ingestion::{
 use core_ontology::{DirectedRelationshipGraph, GenreProfile};
 use core_perception::{
     enrich_cues_with_audio_dsp,
-    ocr::{NormalizedRoi, OcrRoiConfig, extract_ocr_cues_with_roi, merge_ocr_and_asr_cues},
+    ocr::{
+        NormalizedRoi, OcrRoiConfig, export_raw_vtt, extract_ocr_separated, merge_ocr_and_asr_cues,
+    },
     transcribe_wav_with_whisper,
 };
 use core_qa::export_vi_vtt;
@@ -415,14 +417,25 @@ async fn process_video_pipeline(
             let txt = std::fs::read_to_string(&ocr_cache)?;
             serde_json::from_str(&txt)?
         } else {
-            let cues = orchestrator.run_phase1(&ocr_model_dir, |_| {
+            let separated = orchestrator.run_phase1(&ocr_model_dir, |_| {
                 tracing::info!(
-                    "Running native PaddleOCR ONNX ({}) on '{}'",
+                    "Running native PaddleOCR ONNX ({}, sub={}fps, cap={}fps) on '{}'",
                     ocr_model_dir.display(),
+                    opts.roi_cfg.subtitle_fps,
+                    opts.roi_cfg.caption_fps,
                     video_path.display()
                 );
-                extract_ocr_cues_with_roi(video_path, &ocr_model_dir, &opts.roi_cfg)
+                extract_ocr_separated(video_path, &ocr_model_dir, &opts.roi_cfg, Some(duration_ms))
             })?;
+            std::fs::write(
+                ocr_dir.join("subtitles.zh.vtt"),
+                export_raw_vtt(&separated.subtitle_cues),
+            )?;
+            std::fs::write(
+                ocr_dir.join("captions.zh.vtt"),
+                export_raw_vtt(&separated.caption_cues),
+            )?;
+            let cues = separated.combined_sorted();
             std::fs::write(&ocr_cache, serde_json::to_string_pretty(&cues)?)?;
             cues
         };
@@ -440,6 +453,7 @@ async fn process_video_pipeline(
                 transcribe_wav_with_whisper(&wav_path, &whisper_model, "zh")
             })?;
             enrich_cues_with_audio_dsp(&wav_path, &mut cues)?;
+            std::fs::write(asr_dir.join("asr.zh.vtt"), export_raw_vtt(&cues))?;
             std::fs::write(&asr_cache, serde_json::to_string_pretty(&cues)?)?;
             cues
         };
