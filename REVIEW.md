@@ -1,10 +1,10 @@
 # Repository Review — VisionSub Studio
 
-- **Version:** `0.7.0`
+- **Version:** `0.7.1`
 - **Format (`cargo fmt --all -- --check`):** Pass
 - **Lint (`cargo clippy --workspace --all-targets -- -D warnings`):** Pass (0 warnings)
 - **Release build (`cargo build --release -p desktop-app`):** Pass; Sherpa shared DLLs load at startup.
-- **Tests:** `core-perception` 9/9 pass. `cargo test --workspace` fails at MSVC linking in `core-tts` due native static/dynamic runtime symbol conflicts; see `docs/reviews/2026-11-29-sherpa-caption-filter-evaluate.md`.
+- **Tests:** `core-perception` 9/9 pass (previous verification). Focused `desktop-app` test is currently blocked at MSVC linking (`LNK2038`: `MT_StaticRelease` vs `MD_DynamicRelease`); `cargo test --workspace` has the same native-runtime limitation. See `docs/reviews/2026-11-29-sherpa-caption-filter-evaluate.md`.
 - **Security Audit (`cargo audit`):** 6 advisories for build-time `zip 2.6.1` (introduced by `sherpa-onnx-sys`) plus 3 unmaintained-crate warnings (`number_prefix`, `paste`, `ttf-parser`); audit is not clean.
 - **Frontend Build (`frontend/dist`):** Built via `esbuild` + `sass` (Hybrid FSD + Atomic SCSS Glassmorphism)
 - **Latest verification log:** `docs/reviews/2026-11-29-sherpa-caption-filter-evaluate.md` (Sherpa/caption filter implementation; no end-to-end video run performed).
@@ -15,7 +15,7 @@
 - **Models Layout:** `models/ASR/ggml-small.bin` (Whisper) và `models/OCR/{det.onnx,rec.onnx,keys.txt}` (PaddleOCR ONNX).
 - **Temp & Checkpoint Layout:** `<input_dir>/.tmp_<base_name>/{ASR,OCR,VLM}` + `merged_cues.json`.
 - **Layer 1 (`core-ingestion`):** FFmpeg 16kHz mono WAV extraction, scene-cut detection, and `426x240` keyframe extraction.
-- **Layer 2 (`core-perception`):** PaddleOCR 10fps subtitle + 5fps caption; Whisper and Sherpa SenseVoice independently process DeepFilterNet-cleaned vocals. Sherpa is retained as corroborating evidence, never merged as new subtitle cues. Recurrent OCR text is grouped across changing screen regions, then VLM-classified; only high-confidence overlay lines are removed, with original OCR and a JSON audit report retained.
+- **Layer 2 (`core-perception`):** PaddleOCR 10fps subtitle + 5fps caption; Sherpa SenseVoice processes DeepFilterNet-cleaned vocals, while Whisper is opt-in (`[asr].whisper_enabled`, default `false`) to keep OCR timestamps authoritative and avoid long CPU transcription. Sherpa is retained as corroborating evidence, never merged as new subtitle cues. Recurrent OCR text is grouped across changing screen regions, then VLM-classified; only high-confidence overlay lines are removed, with original OCR and a JSON audit report retained.
 - **Layer 3 (`core-ontology`):** TOML Genre Cartridges (`xianxia_tutien`, `historical_drama`, `modern_youth`) and one-way `DirectedRelationshipGraph` (`petgraph`).
 - **Layer 4 (`core-vlm`):** Compact **TOON** (`id|spk|lst|ori|vi`) prompt & parser (with JSON fallback) across `GeminiVlmBackend`, `OpenAiCompatibleBackend`, `OllamaVlmBackend`, and `GlossaryFallbackBackend`, with rate-limit pacing, `429/503` backoff, and scene checkpointing.
 - **Layer 5 (`core-qa`):** `PronounLinter` (role-swap guard + `UntranslatedChinese` Hanzi detector), CPS calculation, two-line wrapping, and `.vi.vtt` export.

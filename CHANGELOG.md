@@ -9,6 +9,7 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 - Thêm lọc OCR watermark/credit lặp theo thời gian, vị trí và ngữ cảnh khung hình; chỉ xóa chính xác dòng được phân loại overlay với độ tin cậy cao, giữ nguyên cue/lời thoại còn lại và xuất báo cáo kiểm tra.
 
 ### Thay đổi
+- Mặc định tắt Whisper qua `[asr].whisper_enabled` để giữ OCR làm mốc thời gian và tránh chạy ASR CPU kéo dài; bật lại khi cần Whisper căn/bổ sung thoại. Cập nhật model Gemini mặc định thành `gemini-3.5-flash-lite` cho project mới.
 - Nâng phiên bản workspace lên `0.7.0`; mở rộng vùng OCR caption đến ranh giới vùng subtitle để không bỏ sót overlay di chuyển.
 
 - Thêm hồ sơ thể loại `urban_supernatural` cho phim đô thị linh dị/huyền nghi, với quy tắc xưng hô hiện đại và glossary thuật ngữ siêu nhiên.

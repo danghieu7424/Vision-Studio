@@ -171,6 +171,7 @@ struct OcrSectionConfig {
 #[derive(Debug, Deserialize, Default)]
 #[serde(default)]
 struct AsrSectionConfig {
+    whisper_enabled: Option<bool>,
     sherpa_enabled: Option<bool>,
     sherpa_language: Option<String>,
 }
@@ -274,6 +275,7 @@ struct PipelineOptions {
     rate_limit_ms: u64,
     roi_cfg: OcrRoiConfig,
     caption_filter: CaptionFilterOptions,
+    whisper_enabled: bool,
     sherpa_enabled: bool,
     sherpa_language: Option<String>,
     tts_enabled: bool,
@@ -351,6 +353,7 @@ impl Default for PipelineOptions {
                 long_dwell_ms: 20_000,
                 confidence_threshold: 0.9,
             },
+            whisper_enabled: false,
             sherpa_enabled: true,
             sherpa_language: None,
             tts_enabled: true,
@@ -502,6 +505,7 @@ async fn run_cli_mode(args: &[String]) -> anyhow::Result<()> {
                 .unwrap_or(0.9)
                 .clamp(0.0, 1.0),
         },
+        whisper_enabled: cfg.asr.whisper_enabled.unwrap_or(false),
         sherpa_enabled: cfg.asr.sherpa_enabled.unwrap_or(true),
         sherpa_language: cfg.asr.sherpa_language.clone(),
         tts_enabled: cfg.tts.enabled,
@@ -662,7 +666,7 @@ fn build_vlm_backend(
                 .model
                 .clone()
                 .or_else(|| get_secret(&dotenv, "GEMINI_MODEL"))
-                .unwrap_or_else(|| "gemini-2.5-flash-lite".to_string());
+                .unwrap_or_else(|| "gemini-3.5-flash-lite".to_string());
             Ok((
                 Box::new(GeminiVlmBackend::new_with_keys(
                     gemini_keys,
@@ -1183,16 +1187,19 @@ async fn process_video_pipeline(
 
     let (backend, vlm_model_name, is_cloud) = build_vlm_backend(opts, genre)?;
     let models_dir = Path::new("models");
-    let (vocals_path, _) = ensure_audio_stems(video_path, &tmp_dir, None, opts.tts_threads, false)?;
-    let denoised_vocals_path = asr_dir.join("vocals_clean.wav");
-    denoise_vocals(
-        &vocals_path,
-        &denoised_vocals_path,
-        &models_dir.join("Denoise"),
-    )?;
     let wav_path = asr_dir.join(format!("{}.vocal-clean.16k.wav", stem));
-    if !file_is_current(&denoised_vocals_path, &wav_path) {
-        extract_audio_16khz_mono(&denoised_vocals_path, &wav_path)?;
+    if opts.whisper_enabled || opts.sherpa_enabled {
+        let (vocals_path, _) =
+            ensure_audio_stems(video_path, &tmp_dir, None, opts.tts_threads, false)?;
+        let denoised_vocals_path = asr_dir.join("vocals_clean.wav");
+        denoise_vocals(
+            &vocals_path,
+            &denoised_vocals_path,
+            &models_dir.join("Denoise"),
+        )?;
+        if !file_is_current(&denoised_vocals_path, &wav_path) {
+            extract_audio_16khz_mono(&denoised_vocals_path, &wav_path)?;
+        }
     }
     let whisper_model = models_dir.join("ASR").join("ggml-small.bin");
     let sherpa_model_dir = models_dir.join("ASR");
@@ -1243,7 +1250,12 @@ async fn process_video_pipeline(
         cues
     };
 
-    let whisper_cues = if whisper_cache.exists() && !opts.force_asr {
+    let whisper_cues = if !opts.whisper_enabled {
+        tracing::info!(
+            "Whisper ASR disabled by [asr].whisper_enabled; keeping OCR timestamps authoritative"
+        );
+        Vec::new()
+    } else if whisper_cache.exists() && !opts.force_asr {
         let txt = std::fs::read_to_string(&whisper_cache)?;
         serde_json::from_str(&txt)?
     } else {
@@ -1748,5 +1760,10 @@ mod asr_evidence_tests {
         assert_eq!(evidence.whisper, vec!["嗯"]);
         assert_eq!(evidence.sherpa, vec!["嗯"]);
         assert!(ocr[1].asr_evidence.is_none());
+    }
+
+    #[test]
+    fn whisper_is_disabled_by_default() {
+        assert!(!PipelineOptions::default().whisper_enabled);
     }
 }

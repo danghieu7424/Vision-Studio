@@ -119,7 +119,7 @@ impl VlmBackend for OllamaVlmBackend {
     }
 }
 
-/// Google Gemini API multimodal backend (`gemini-2.5-flash`, `gemini-3-flash-preview`, etc.)
+/// Google Gemini API multimodal backend (for example, `gemini-3.5-flash-lite`).
 /// with multi-key rotation, rate-limit pacing, and automatic 429 backoff retries.
 pub struct GeminiVlmBackend {
     client: reqwest::Client,

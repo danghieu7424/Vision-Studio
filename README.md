@@ -8,7 +8,7 @@
 | --- | --- |
 | `crates/core-types` | Kiểu dữ liệu dùng chung (`RawSubtitleCue`, `SceneChunk`, `DirectedPronounEdge`, `TranslatedCue`, `FinalSubtitleCue`) |
 | `crates/core-ingestion` | `ffmpeg`/`ffprobe`: đo thời lượng, tách audio 16kHz mono, phát hiện chuyển cảnh, gom `SceneChunk` |
-| `crates/core-perception` | PaddleOCR ONNX; Whisper + Sherpa SenseVoice trên stem vocals đã khử nhiễu; phân tích độ vang DSP; nhóm recurrence watermark không gộp cue |
+| `crates/core-perception` | PaddleOCR ONNX; Whisper tùy chọn + Sherpa SenseVoice trên stem vocals đã khử nhiễu; phân tích độ vang DSP; nhóm recurrence watermark không gộp cue |
 | `crates/core-ontology` | Đồ thị quan hệ có hướng (`petgraph`), nạp `genres/*.toml`, `SeriesStateStack` (hồi ức), `ScenePresenceStack` |
 | `crates/core-vlm` | `VramOrchestrator` (RAII giải phóng VRAM tuần tự), `OllamaVlmBackend`, `GlossaryFallbackBackend`, vòng lặp QA-retry |
 | `crates/core-qa` | `PronounLinter` chống đảo vai xưng hô, tính CPS, ngắt 2 dòng, xuất `.vi.vtt` & `.vi.srt` |
@@ -24,7 +24,7 @@
 - Node.js + npm (để biên dịch `frontend/dist`)
 - Tùy chọn: `reference/OCR/ocr-cli/ocr-cli.exe` (OCR hardsub) và Ollama (`qwen2.5vl:3b`) cho suy luận VLM cục bộ
 - Tùy chọn: `models/Demux/Kim_Vocal_2.onnx` (hoặc trỏ `--model`) cho bước tách stem; fallback `reference/models/Kim_Vocal_2.onnx`
-- `reference/models/deepfilter/deep-filter.exe` (hoặc `DEEP_FILTER_BIN`) để khử nhiễu `Audio/vocals.wav` trước khi chạy cả Whisper và Sherpa.
+- `reference/models/deepfilter/deep-filter.exe` (hoặc `DEEP_FILTER_BIN`) để khử nhiễu `Audio/vocals.wav` trước ASR; Whisper mặc định tắt (`[asr].whisper_enabled = false`) để giữ OCR làm mốc thời gian và tránh bước CPU dài, chỉ bật khi cần Whisper căn/bổ sung thoại. Sherpa được cấu hình riêng bằng `[asr].sherpa_enabled`.
 - Sherpa SenseVoice tải `model.int8.onnx` và `tokens.txt` lần đầu vào `models/ASR/sherpa-sensevoice/`; cần truy cập Hugging Face khi tải lần đầu. Ngôn ngữ mặc định tự nhận diện, có thể cấu hình `[asr].sherpa_language`.
 
 ## Lệnh kiểm tra & chạy
@@ -50,5 +50,5 @@ cargo run --package desktop-app -- --cli --input input/S02E001.mp4 --output outp
 ## Giới hạn hiện tại
 
 - Bộ lọc watermark chỉ xét text OCR lặp cách nhau theo ngưỡng cấu hình hoặc tồn tại lâu; VLM chỉ xóa dòng có phân loại overlay và độ tin cậy cao. Cue OCR gốc, cue một ký tự và các dòng còn lại trong cùng cue được giữ nguyên; kết quả kèm `OCR/caption_filter_report.json`.
-- Sherpa/Whisper là hai nguồn chứng cứ riêng; Sherpa không được gộp thành cue cuối. ASR vẫn có thể nhầm từ đồng âm, nên kết quả phải được đối chiếu OCR/ngữ cảnh.
+- Sherpa/Whisper là hai nguồn chứng cứ riêng; Sherpa không được gộp thành cue cuối. Whisper mặc định không chạy; bật bằng `[asr].whisper_enabled = true` khi cần. ASR vẫn có thể nhầm từ đồng âm, nên kết quả phải được đối chiếu OCR/ngữ cảnh.
 - Windows `cargo test --workspace` hiện có thể thất bại khi linker trộn runtime MSVC tĩnh/động từ các phụ thuộc native `core-tts`/`ort`; `cargo check` và strict Clippy là cổng kiểm tra riêng, không thay thế việc chạy thử bản release.

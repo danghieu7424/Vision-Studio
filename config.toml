@@ -31,6 +31,8 @@ caption_long_dwell_seconds = 20
 caption_filter_confidence = 0.90
 
 [asr]
+# Tắt Whisper để dùng mốc thời gian OCR; chỉ bật khi cần Whisper bổ sung/căn thoại.
+whisper_enabled = false
 # Dùng Sherpa SenseVoice làm ASR đối chiếu độc lập; không gộp cue Sherpa vào phụ đề.
 sherpa_enabled = true
 # Để trống để SenseVoice tự nhận diện; có thể đặt "en" nếu audio là tiếng Anh.
@@ -39,8 +41,8 @@ sherpa_language = ""
 [vlm]
 # Backend: "auto" (ưu tiên Gemini nếu có key trong .key.env/.env), "gemini", "openai", "ollama", "fallback"
 backend = "auto"
-# Model VLM (account cũ: "gemini-2.5-flash" / "gemini-2.5-flash-lite"; account mới: "gemini-3-flash-preview")
-model = "gemini-2.5-flash-lite"
+# Model VLM mặc định cho project mới; có thể ghi đè bằng cấu hình này hoặc GEMINI_MODEL.
+model = "gemini-3.5-flash-lite"
 # Độ trễ tối thiểu giữa các request API (ms) để tránh chạm giới hạn RPM
 rate_limit_ms = 4500
 
