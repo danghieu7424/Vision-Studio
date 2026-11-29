@@ -616,18 +616,43 @@ fn parse_vlm_json_response(raw: &str) -> Result<SceneTranslationWrapper> {
         if l.is_empty() || (l.starts_with("cues[") && l.ends_with(':')) {
             continue;
         }
-        let parts: Vec<&str> = l.splitn(5, '|').collect();
-        if parts.len() == 5
-            && let Ok(id) = parts[0].trim().parse::<usize>()
-        {
-            toon_cues.push(TranslatedCue {
-                id,
-                speaker_id: parts[1].trim().to_string(),
-                listener_id: parts[2].trim().to_string(),
-                corrected_origin: parts[3].trim().to_string(),
-                vi_text: parts[4].trim().to_string(),
-            });
-        }
+        let (id, payload) = if let Some(rest) = l.strip_prefix("CUE[") {
+            let Some((id, rest)) = rest.split_once(']') else {
+                anyhow::bail!("Malformed CUE id in TOON row: {l}");
+            };
+            let id = id
+                .trim()
+                .parse::<usize>()
+                .with_context(|| format!("Invalid CUE id in TOON row: {l}"))?;
+            let payload = rest
+                .strip_prefix('|')
+                .or_else(|| rest.strip_prefix(':'))
+                .with_context(|| format!("Missing fields after CUE id in TOON row: {l}"))?;
+            (id, payload)
+        } else if let Some((id, payload)) = l.split_once('|') {
+            let Ok(id) = id.trim().parse::<usize>() else {
+                continue;
+            };
+            (id, payload)
+        } else {
+            continue;
+        };
+
+        let parts: Vec<&str> = payload.split('|').map(str::trim).collect();
+        let (speaker_id, listener_id, corrected_origin, vi_text) = match parts.as_slice() {
+            [speaker, listener, origin, vietnamese] => (*speaker, *listener, *origin, *vietnamese),
+            [speaker, listener, mode, origin, vietnamese] if is_speech_mode_marker(mode) => {
+                (*speaker, *listener, *origin, *vietnamese)
+            }
+            _ => anyhow::bail!("Unexpected number of TOON columns in row: {l}"),
+        };
+        toon_cues.push(TranslatedCue {
+            id,
+            speaker_id: speaker_id.to_string(),
+            listener_id: listener_id.to_string(),
+            corrected_origin: corrected_origin.to_string(),
+            vi_text: vi_text.to_string(),
+        });
     }
     if !toon_cues.is_empty() {
         return Ok(SceneTranslationWrapper { cues: toon_cues });
@@ -641,6 +666,19 @@ fn parse_vlm_json_response(raw: &str) -> Result<SceneTranslationWrapper> {
         return Ok(SceneTranslationWrapper { cues });
     }
     anyhow::bail!("Invalid TOON/JSON from VLM: {}", trimmed)
+}
+
+fn is_speech_mode_marker(field: &str) -> bool {
+    [
+        "DẪN_CHUYỆN",
+        "HỆ_THỐNG",
+        "NGOÀI_KHUNG_HÌNH",
+        "ĐỘC_THOẠI_NỘI_TÂM",
+        "ĐÁM_ĐÔNG_ĐỒNG_THANH",
+        "TRUYỀN_ÂM",
+    ]
+    .iter()
+    .any(|marker| field.contains(marker))
 }
 
 /// Translate a `SceneChunk` using `backend`, validate with `PronounLinter`, and retry on pronoun errors.
@@ -659,8 +697,29 @@ pub async fn translate_scene_with_qa(
         let raw_json = backend
             .translate_json(prompt, scene.keyframes.clone())
             .await?;
-        let parsed = parse_vlm_json_response(&raw_json)
-            .with_context(|| format!("VLM returned invalid JSON on attempt {}", attempt + 1))?;
+        let parsed = match parse_vlm_json_response(&raw_json) {
+            Ok(parsed) => parsed,
+            Err(error) if attempt < max_retries => {
+                tracing::warn!(
+                    "Scene {} returned invalid structured output on attempt {}: {}",
+                    scene.scene_index,
+                    attempt + 1,
+                    error
+                );
+                feedback = Some(
+                    "Định dạng đầu ra lần trước không hợp lệ. Hãy trả đúng TOON, mỗi dòng `id|speaker|listener|origin|vi`; không thêm cột. Nếu có nhãn speech mode, bỏ nhãn đó khỏi dòng kết quả.".to_string(),
+                );
+                continue;
+            }
+            Err(error) => {
+                return Err(error).with_context(|| {
+                    format!(
+                        "VLM returned invalid structured output on attempt {}",
+                        attempt + 1
+                    )
+                });
+            }
+        };
 
         let mut errors = Vec::new();
         for (raw, tr) in scene.cues.iter().zip(parsed.cues.iter()) {
@@ -726,4 +785,33 @@ pub async fn translate_scene_with_qa(
         .collect();
 
     Ok(final_cues)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_vlm_json_response;
+
+    #[test]
+    fn parses_cue_prefixed_toon_and_optional_speech_mode_column() {
+        let response = "cues[2]{id,spk,lst,ori,vi}:\n\
+            CUE[49]|UNKNOWN|UNKNOWN|<DẪN_CHUYỆN/HỆ_THỐNG>|〈原创@大虎动画〉|〈Nguyên tác @ Đại Hổ Động Họa〉\n\
+            CUE[50]|UNKNOWN|UNKNOWN|画 画|Vẽ tranh";
+
+        let parsed = parse_vlm_json_response(response).expect("CUE-prefixed TOON should parse");
+        assert_eq!(parsed.cues.len(), 2);
+        assert_eq!(parsed.cues[0].id, 49);
+        assert_eq!(parsed.cues[0].corrected_origin, "〈原创@大虎动画〉");
+        assert_eq!(parsed.cues[0].vi_text, "〈Nguyên tác @ Đại Hổ Động Họa〉");
+        assert_eq!(parsed.cues[1].id, 50);
+        assert_eq!(parsed.cues[1].corrected_origin, "画 画");
+    }
+
+    #[test]
+    fn still_parses_numeric_id_toon_rows() {
+        let parsed = parse_vlm_json_response("1|A|B|你好|Xin chào")
+            .expect("numeric-id TOON should keep working");
+        assert_eq!(parsed.cues.len(), 1);
+        assert_eq!(parsed.cues[0].id, 1);
+        assert_eq!(parsed.cues[0].vi_text, "Xin chào");
+    }
 }

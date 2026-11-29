@@ -8,6 +8,7 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 - Thêm hồ sơ thể loại `urban_supernatural` cho phim đô thị linh dị/huyền nghi, với quy tắc xưng hô hiện đại và glossary thuật ngữ siêu nhiên.
 
 ### Sửa
+- Sửa `core-vlm::parse_vlm_json_response` để đọc TOON có ID dạng `CUE[n]` và cột nhãn speech-mode tùy chọn; retry khi VLM trả cấu trúc không hợp lệ.
 - Khôi phục track audio gốc (không mặc định) trong MKV, đồng bộ theo video đã kéo dãn bởi `freezes.json`; track `Thuyết minh` vẫn là bản mix mặc định.
 - Đổi căn tốc độ TTS sang FFmpeg `atempo`, giữ giọng nguyên bản ở tốc độ 1x khi còn khoảng trống giữa các cue và chỉ nén khi cần, theo hướng của `reference/TTS1`.
 - Khớp bộ lọc TTS với tham chiếu `reference/TTS1` (60 Hz–22 kHz) để không làm tối tiếng bằng cách cắt dải cao ở 11 kHz.
