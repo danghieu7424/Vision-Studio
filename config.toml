@@ -11,6 +11,8 @@ input = "input/S02E001.mp4"
 # Thư mục xuất thành phẩm (.mkv)
 output = "output"
 # Thể loại phim tương ứng với file trong thư mục genres/*.toml
+# genre = "modern_youth"
+# genre = "historical_drama"
 genre = "xianxia_tutien"
 
 [ocr]
