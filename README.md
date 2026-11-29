@@ -47,6 +47,16 @@ cargo run -p core-demux --release --bin demux -- --input input/S02E001.mp4 --out
 cargo run --package desktop-app -- --cli --input input/S02E001.mp4 --output output --genre xianxia_tutien
 ```
 
+## Chạy chỉ tạo phụ đề dịch.
+
+```powershell
+.\target\release\vision-sub-studio.exe --cli `
+  --input "input\橙橙小爱" `
+  --output "input\橙橙小爱" `
+  --no-tts `
+  --no-mux
+```
+
 ## Giới hạn hiện tại
 
 - Bộ lọc watermark chỉ xét text OCR lặp cách nhau theo ngưỡng cấu hình hoặc tồn tại lâu; VLM chỉ xóa dòng có phân loại overlay và độ tin cậy cao. Cue OCR gốc, cue một ký tự và các dòng còn lại trong cùng cue được giữ nguyên; kết quả kèm `OCR/caption_filter_report.json`.
