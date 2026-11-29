@@ -1,0 +1,39 @@
+[meta]
+genre_id = "urban_supernatural"
+display_name = "Đô Thị Huyền Bí / Linh Dị / Huyền Nghi"
+style_guide = "Bối cảnh hiện đại pha linh dị: giữ lời thoại tự nhiên, đời thường và đúng quan hệ nhân vật; dùng thuật ngữ Hán Việt nhất quán cho âm hồn, bùa chú và đạo thuật. Chỉ dùng cách xưng hô cổ trang như 'bản tọa', 'vi sư', 'đạo hữu' khi lời thoại hoặc bối cảnh thực sự yêu cầu; không biến mọi nhân vật thành người tu tiên."
+
+[default_archetypes]
+"Thầy pháp -> Đồ đệ" = { self = ["thầy", "sư phụ", "tôi", "ta"], target = ["con", "em", "đồ đệ", "cậu"], forbidden = ["bản tọa", "vi sư", "bệ hạ"] }
+"Đồ đệ -> Thầy pháp" = { self = ["con", "em", "tôi"], target = ["thầy", "sư phụ"], forbidden = ["thiếp", "nương nương", "bệ hạ"] }
+"Bạn bè / Người trẻ -> Bạn bè / Người trẻ" = { self = ["tôi", "mình", "tớ", "tao"], target = ["cậu", "bạn", "mày", "ông", "bà"], forbidden = ["đạo hữu", "đạo huynh", "thiếp"] }
+"Người lạ -> Người lạ" = { self = ["tôi", "ta"], target = ["anh", "chị", "cô", "chú", "ông", "bà"], forbidden = ["đạo hữu", "bản tọa", "thiếp"] }
+"Người yêu / Vợ chồng" = { self = ["anh", "em"], target = ["em", "anh"], forbidden = ["nương tử", "phu quân", "thiếp"] }
+"Giáo viên -> Học sinh" = { self = ["thầy", "cô", "tôi"], target = ["em", "các em"], forbidden = ["đồ nhi", "đạo hữu", "bản tọa"] }
+
+[glossary]
+"收尸人" = "Người thu xác"
+"尸体" = "Thi thể"
+"阴魂" = "Âm hồn"
+"亡魂" = "Vong hồn"
+"鬼魂" = "Hồn ma"
+"招魂" = "Chiêu hồn"
+"阴气" = "Âm khí"
+"阳气" = "Dương khí"
+"符" = "Bùa"
+"符纸" = "Lá bùa"
+"道术" = "Đạo thuật"
+"术师" = "Thuật sư"
+"傀儡" = "Con rối"
+"雷法" = "Lôi pháp"
+"法名" = "Pháp danh"
+"渡厄" = "Độ Ách"
+"祖师" = "Tổ sư"
+"阴阳眼" = "Âm dương nhãn"
+"开眼" = "Mở mắt âm dương"
+
+[asr_homophone_traps]
+"老师" = "Thầy/cô giáo trong bối cảnh hiện đại; không tự đổi thành sư phụ nếu quan hệ không phải sư đồ."
+"师傅" = "Thầy/sư phụ khi là người dạy nghề hoặc tu thuật; tài xế/thợ khi là cách gọi nghề nghiệp. Xét ngữ cảnh để phân biệt."
+"尸体" = "Thi thể; không nhầm với '师体' hoặc cách xưng hô 'sư phụ'."
+"符" = "Bùa hoặc phù chú trong nghi lễ; không dịch thành 'phù' theo nghĩa nổi trên mặt nước."

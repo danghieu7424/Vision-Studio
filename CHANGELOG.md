@@ -4,6 +4,9 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 
 ## [Unreleased]
 
+### Thêm
+- Thêm hồ sơ thể loại `urban_supernatural` cho phim đô thị linh dị/huyền nghi, với quy tắc xưng hô hiện đại và glossary thuật ngữ siêu nhiên.
+
 ### Sửa
 - Khôi phục track audio gốc (không mặc định) trong MKV, đồng bộ theo video đã kéo dãn bởi `freezes.json`; track `Thuyết minh` vẫn là bản mix mặc định.
 - Đổi căn tốc độ TTS sang FFmpeg `atempo`, giữ giọng nguyên bản ở tốc độ 1x khi còn khoảng trống giữa các cue và chỉ nén khi cần, theo hướng của `reference/TTS1`.
