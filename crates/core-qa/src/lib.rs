@@ -251,7 +251,17 @@ pub fn export_vi_vtt(cues: &[FinalSubtitleCue], max_line_chars: usize) -> String
     for cue in cues {
         let start = format_vtt_timestamp(cue.start_ms);
         let end = format_vtt_timestamp(cue.end_ms);
-        let wrapped = wrap_two_lines(&cue.vi_text, max_line_chars);
+        let wrapped =
+            if cue.vtt_settings.as_deref() == Some("line:20%") && cue.vi_text.contains('\n') {
+                cue.vi_text
+                    .lines()
+                    .map(|l| l.trim())
+                    .filter(|l| !l.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            } else {
+                wrap_two_lines(&cue.vi_text, max_line_chars)
+            };
         match &cue.vtt_settings {
             Some(settings) if !settings.is_empty() => {
                 let _ = writeln!(out, "{} --> {} {}", start, end, settings);
@@ -271,7 +281,17 @@ pub fn export_srt(cues: &[FinalSubtitleCue], max_line_chars: usize) -> String {
     for (idx, cue) in cues.iter().enumerate() {
         let start = format_srt_timestamp(cue.start_ms);
         let end = format_srt_timestamp(cue.end_ms);
-        let wrapped = wrap_two_lines(&cue.vi_text, max_line_chars);
+        let wrapped =
+            if cue.vtt_settings.as_deref() == Some("line:20%") && cue.vi_text.contains('\n') {
+                cue.vi_text
+                    .lines()
+                    .map(|l| l.trim())
+                    .filter(|l| !l.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            } else {
+                wrap_two_lines(&cue.vi_text, max_line_chars)
+            };
         let _ = writeln!(out, "{}\n{} --> {}\n{}\n", idx + 1, start, end, wrapped);
     }
     out

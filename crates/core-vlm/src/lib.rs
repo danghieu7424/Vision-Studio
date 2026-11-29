@@ -545,7 +545,7 @@ pub fn build_scene_prompt(
         1. Giữ nguyên chính xác số lượng và `id` của TẤT CẢ các CUE bên dưới.\n\
         2. Cột `vi` (cột thứ 5) BẮT BUỘC phải là tiếng Việt hoàn chỉnh, TUYỆT ĐỐI KHÔNG để nguyên chữ Hán.\n\
         3. Không dùng ký tự `|` bên trong nội dung thoại.\n\
-        4. Nếu là caption thẻ tên [DẪN_CHUYỆN/HỆ_THỐNG] dạng 〈...〉, dịch sang tiếng Việt và giữ nguyên ngoặc 〈...〉 (ví dụ: 〈Tuyết Thiên Phi〉).\n\n",
+        4. Nếu là caption thẻ tên [DẪN_CHUYỆN/HỆ_THỐNG] dạng 〈...〉, dịch sang tiếng Việt và giữ nguyên ngoặc 〈...〉. Nếu có nhiều thẻ cách nhau bởi ` // ` thì giữ nguyên ` // ` giữa các thẻ (ví dụ: 〈Tuyết Thiên Phi〉 // 〈Lục Thanh An – Trạng thái thể xác yêu ma〉).\n\n",
     );
 
     for cue in &scene.cues {
@@ -558,9 +558,10 @@ pub fn build_scene_prompt(
             SpeechMode::DirectDialogue => "",
         };
         let speaker_hint = cue.active_face_id.as_deref().unwrap_or("UNKNOWN");
+        let single_line_text = cue.raw_text.replace('\n', " // ");
         prompt.push_str(&format!(
             "CUE[{}]: speaker={}{} | text={}\n",
-            cue.id, speaker_hint, mode_tag, cue.raw_text
+            cue.id, speaker_hint, mode_tag, single_line_text
         ));
     }
 
@@ -675,7 +676,8 @@ pub async fn translate_scene_with_qa(
                     raw.raw_text.as_str(),
                 ),
             };
-            let vi_text = PronounLinter::format_monologue_italics(raw_vi, raw.is_monologue);
+            let restored_vi = raw_vi.replace(" // ", "\n");
+            let vi_text = PronounLinter::format_monologue_italics(&restored_vi, raw.is_monologue);
             let cps = calculate_cps(&vi_text, raw.start_ms, raw.end_ms);
             FinalSubtitleCue {
                 id: raw.id,

@@ -14,7 +14,7 @@ use core_ingestion::{
 use core_ontology::{DirectedRelationshipGraph, GenreProfile};
 use core_perception::{
     enrich_cues_with_audio_dsp,
-    ocr::{extract_ocr_cues, merge_ocr_and_asr_cues},
+    ocr::{NormalizedRoi, OcrRoiConfig, extract_ocr_cues_with_roi, merge_ocr_and_asr_cues},
     transcribe_wav_with_whisper,
 };
 use core_qa::export_vi_vtt;
@@ -129,6 +129,7 @@ struct PipelineOptions {
     model: Option<String>,
     api_base: Option<String>,
     rate_limit_ms: u64,
+    roi_cfg: OcrRoiConfig,
 }
 
 fn load_dotenv_map() -> HashMap<String, String> {
@@ -167,6 +168,7 @@ async fn run_cli_mode(args: &[String]) -> anyhow::Result<()> {
     let mut model: Option<String> = None;
     let mut api_base: Option<String> = None;
     let mut rate_limit_ms: u64 = 4500;
+    let mut roi_cfg = OcrRoiConfig::default();
 
     let mut i = 0;
     while i < args.len() {
@@ -207,6 +209,18 @@ async fn run_cli_mode(args: &[String]) -> anyhow::Result<()> {
                 }
                 i += 2;
             }
+            "--subtitle-roi" if i + 1 < args.len() => {
+                roi_cfg.subtitle_roi = NormalizedRoi::parse(&args[i + 1]).ok_or_else(|| {
+                    anyhow::anyhow!("Invalid --subtitle-roi (expected y_min,y_max,x_min,x_max)")
+                })?;
+                i += 2;
+            }
+            "--caption-roi" if i + 1 < args.len() => {
+                roi_cfg.caption_roi = NormalizedRoi::parse(&args[i + 1]).ok_or_else(|| {
+                    anyhow::anyhow!("Invalid --caption-roi (expected y_min,y_max,x_min,x_max)")
+                })?;
+                i += 2;
+            }
             "--fallback" => {
                 backend = BackendKind::Fallback;
                 i += 1;
@@ -240,6 +254,7 @@ async fn run_cli_mode(args: &[String]) -> anyhow::Result<()> {
         model,
         api_base,
         rate_limit_ms,
+        roi_cfg,
     };
     for video in videos {
         let (vtt_path, cues) =
@@ -406,7 +421,7 @@ async fn process_video_pipeline(
                     ocr_model_dir.display(),
                     video_path.display()
                 );
-                extract_ocr_cues(video_path, &ocr_model_dir)
+                extract_ocr_cues_with_roi(video_path, &ocr_model_dir, &opts.roi_cfg)
             })?;
             std::fs::write(&ocr_cache, serde_json::to_string_pretty(&cues)?)?;
             cues
@@ -551,6 +566,7 @@ async fn start_translation_job(
         model: payload.ollama_model.clone(),
         api_base: None,
         rate_limit_ms: 4500,
+        roi_cfg: OcrRoiConfig::default(),
     };
     match process_video_pipeline(
         Path::new(&payload.video_path),

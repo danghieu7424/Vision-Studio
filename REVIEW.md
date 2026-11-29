@@ -3,7 +3,7 @@
 - **Version:** `0.3.0`
 - **Format (`cargo fmt --all -- --check`):** Pass
 - **Lint (`cargo clippy --workspace --all-targets -- -D warnings`):** Pass (0 warnings)
-- **Tests (`cargo test --workspace`):** 9/9 unit & property-based tests passing (`core-ingestion`: 1, `core-ontology`: 2, `core-perception`: 3, `core-qa`: 3)
+- **Tests (`cargo test --workspace`):** 10/10 unit & property-based tests passing (`core-ingestion`: 1, `core-ontology`: 2, `core-perception`: 4, `core-qa`: 3)
 - **Security Audit (`cargo audit`):** Pass (0 vulnerabilities across 423 crate dependencies)
 - **Frontend Build (`frontend/dist`):** Built via `esbuild` + `sass` (Hybrid FSD + Atomic SCSS Glassmorphism)
 

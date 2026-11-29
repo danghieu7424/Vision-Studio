@@ -6,6 +6,7 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 
 ### Thêm
 - Tích hợp **Native PaddleOCR ONNX** (`pure-onnx-ocr` + `tract-onnx`) trong [ocr.rs](file:///c:/DATA/vision-sub-studio/crates/core-perception/src/ocr.rs) đọc trực tiếp sub cứng đáy màn hình (`line:90%`) và caption thẻ tên vùng trên/giữa (`line:20%`) từ `models/OCR/{det.onnx,rec.onnx,keys.txt}` với bộ lọc pixel-diff 4fps.
+- Bổ sung tham số CLI `--subtitle-roi <y_min,y_max,x_min,x_max>` và `--caption-roi <y_min,y_max,x_min,x_max>` (`OcrRoiConfig`) cùng thuật toán gom cụm nhiều thẻ caption cùng lúc theo thứ tự **trái → phải = trên → dưới** (`cluster_caption_boxes_ltr`), giữ tách dòng từng thẻ `〈...〉` qua TOON và `.vi.vtt`.
 - Thêm `merge_ocr_and_asr_cues` kết hợp kết quả OCR (mốc thời gian chính xác + chữ Hán 99% + caption `line:20%`) với Whisper ASR (`models/ASR/ggml-small.bin`, bổ sung thoại thiếu và `reverb_score` độc thoại nội tâm).
 - Chuyển định dạng giao tiếp VLM sang **TOON** (`id|speaker_id|listener_id|corrected_origin|vi_text`) trong `core-vlm` (kèm fallback JSON), giúp tiết kiệm ~28–30% output token và giảm xuống còn 1 keyframe/scene.
 

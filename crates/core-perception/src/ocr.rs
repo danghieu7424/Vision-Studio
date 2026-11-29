@@ -11,9 +11,72 @@ use std::process::{Command, Stdio};
 
 const FRAME_W: usize = 640;
 const FRAME_H: usize = 360;
-const SUB_Y_START: usize = 280; // bottom ~22%
-const CAP_Y_START: usize = 20;
-const CAP_Y_END: usize = 260;
+
+/// Normalized ROI (`0.0..=1.0`) for OCR cropping.
+#[derive(Debug, Clone, Copy)]
+pub struct NormalizedRoi {
+    pub y_min: f32,
+    pub y_max: f32,
+    pub x_min: f32,
+    pub x_max: f32,
+}
+
+impl NormalizedRoi {
+    /// Parse `y_min,y_max,x_min,x_max` (each clamped to `0.0..=1.0`).
+    pub fn parse(s: &str) -> Option<Self> {
+        let parts: Vec<&str> = s.split(',').map(|p| p.trim()).collect();
+        if parts.len() != 4 {
+            return None;
+        }
+        let y_min = parts[0].parse::<f32>().ok()?.clamp(0.0, 1.0);
+        let y_max = parts[1].parse::<f32>().ok()?.clamp(0.0, 1.0);
+        let x_min = parts[2].parse::<f32>().ok()?.clamp(0.0, 1.0);
+        let x_max = parts[3].parse::<f32>().ok()?.clamp(0.0, 1.0);
+        if y_max <= y_min || x_max <= x_min {
+            return None;
+        }
+        Some(Self {
+            y_min,
+            y_max,
+            x_min,
+            x_max,
+        })
+    }
+
+    fn to_pixel_bounds(self, frame_w: usize, frame_h: usize) -> (usize, usize, usize, usize) {
+        let x0 = ((self.x_min * frame_w as f32).round() as usize).min(frame_w.saturating_sub(1));
+        let x1 = ((self.x_max * frame_w as f32).round() as usize).clamp(x0 + 1, frame_w);
+        let y0 = ((self.y_min * frame_h as f32).round() as usize).min(frame_h.saturating_sub(1));
+        let y1 = ((self.y_max * frame_h as f32).round() as usize).clamp(y0 + 1, frame_h);
+        (x0, y0, x1, y1)
+    }
+}
+
+/// Configurable ROIs for subtitle (`line:90%`) and caption (`line:20%`) OCR extraction.
+#[derive(Debug, Clone, Copy)]
+pub struct OcrRoiConfig {
+    pub subtitle_roi: NormalizedRoi,
+    pub caption_roi: NormalizedRoi,
+}
+
+impl Default for OcrRoiConfig {
+    fn default() -> Self {
+        Self {
+            subtitle_roi: NormalizedRoi {
+                y_min: 0.78,
+                y_max: 1.00,
+                x_min: 0.00,
+                x_max: 1.00,
+            },
+            caption_roi: NormalizedRoi {
+                y_min: 0.05,
+                y_max: 0.72,
+                x_min: 0.00,
+                x_max: 1.00,
+            },
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 struct ActiveTextRun {
@@ -26,6 +89,15 @@ struct ActiveTextRun {
 /// Extract hardcoded bottom subtitles (`line:90%`) and upper/mid title captions (`line:20%`)
 /// using native `pure-onnx-ocr` (`det.onnx`, `rec.onnx`, `keys.txt`) over a 4fps FFmpeg stream.
 pub fn extract_ocr_cues(video_path: &Path, ocr_model_dir: &Path) -> Result<Vec<RawSubtitleCue>> {
+    extract_ocr_cues_with_roi(video_path, ocr_model_dir, &OcrRoiConfig::default())
+}
+
+/// Extract OCR subtitles and captions with explicit `OcrRoiConfig` ROI bounds.
+pub fn extract_ocr_cues_with_roi(
+    video_path: &Path,
+    ocr_model_dir: &Path,
+    roi_cfg: &OcrRoiConfig,
+) -> Result<Vec<RawSubtitleCue>> {
     let det_path = ocr_model_dir.join("det.onnx");
     let rec_path = ocr_model_dir.join("rec.onnx");
     let keys_path = ocr_model_dir.join("keys.txt");
@@ -78,17 +150,24 @@ pub fn extract_ocr_cues(video_path: &Path, ocr_model_dir: &Path) -> Result<Vec<R
     let mut active_sub: Option<ActiveTextRun> = None;
     let mut active_cap: Option<ActiveTextRun> = None;
 
+    let (sub_x0, sub_y0, sub_x1, sub_y1) = roi_cfg.subtitle_roi.to_pixel_bounds(FRAME_W, FRAME_H);
+    let (cap_x0, cap_y0, cap_x1, cap_y1) = roi_cfg.caption_roi.to_pixel_bounds(FRAME_W, FRAME_H);
+    let sub_w = sub_x1 - sub_x0;
+    let sub_h = sub_y1 - sub_y0;
+    let cap_w = cap_x1 - cap_x0;
+    let cap_h = cap_y1 - cap_y0;
+
     let mut frame_idx = 0u64;
     while stdout.read_exact(&mut frame_buf).is_ok() {
         let ts_ms = frame_idx * 250; // 4 fps => 250ms step
 
-        // 1. Subtitle ROI (bottom 22%)
-        let sub_slice = &frame_buf[(SUB_Y_START * FRAME_W * 3)..];
-        let sub_diff = mean_abs_diff(&prev_sub_roi, sub_slice);
+        // 1. Subtitle ROI
+        let sub_slice = crop_rgb24_region(&frame_buf, FRAME_W, sub_x0, sub_y0, sub_w, sub_h);
+        let sub_diff = mean_abs_diff(&prev_sub_roi, &sub_slice);
         if prev_sub_roi.is_empty() || sub_diff > 4.5 {
-            prev_sub_roi = sub_slice.to_vec();
-            let sub_h = FRAME_H - SUB_Y_START;
-            last_sub_text = run_ocr_on_rgb_slice(&engine, sub_slice, FRAME_W, sub_h, 0.65, 10.0)?;
+            prev_sub_roi = sub_slice;
+            last_sub_text =
+                run_ocr_on_rgb_slice(&engine, &prev_sub_roi, sub_w, sub_h, 0.65, 10.0, false)?;
         }
         update_text_run(
             &mut active_sub,
@@ -99,15 +178,14 @@ pub fn extract_ocr_cues(video_path: &Path, ocr_model_dir: &Path) -> Result<Vec<R
             false,
         );
 
-        // 2. Caption ROI (upper/mid region, checked at 2 fps for speed)
+        // 2. Caption ROI (checked at 2 fps for speed)
         if frame_idx.is_multiple_of(2) {
-            let cap_slice = &frame_buf[(CAP_Y_START * FRAME_W * 3)..(CAP_Y_END * FRAME_W * 3)];
-            let cap_diff = mean_abs_diff(&prev_cap_roi, cap_slice);
+            let cap_slice = crop_rgb24_region(&frame_buf, FRAME_W, cap_x0, cap_y0, cap_w, cap_h);
+            let cap_diff = mean_abs_diff(&prev_cap_roi, &cap_slice);
             if prev_cap_roi.is_empty() || cap_diff > 7.0 {
-                prev_cap_roi = cap_slice.to_vec();
-                let cap_h = CAP_Y_END - CAP_Y_START;
+                prev_cap_roi = cap_slice;
                 last_cap_text =
-                    run_ocr_on_rgb_slice(&engine, cap_slice, FRAME_W, cap_h, 0.78, 16.0)?;
+                    run_ocr_on_rgb_slice(&engine, &prev_cap_roi, cap_w, cap_h, 0.78, 16.0, true)?;
             }
             update_text_run(
                 &mut active_cap,
@@ -136,11 +214,17 @@ pub fn extract_ocr_cues(video_path: &Path, ocr_model_dir: &Path) -> Result<Vec<R
             continue;
         }
         let raw_text = if run.is_caption {
-            let trimmed = run.text.trim_matches(['《', '》', '〈', '〉', ' ']);
-            if trimmed.chars().count() < 2 {
+            let cards: Vec<String> = run
+                .text
+                .lines()
+                .map(|l| l.trim_matches(['《', '》', '〈', '〉', ' ']))
+                .filter(|l| l.chars().count() >= 2)
+                .map(|l| format!("〈{}〉", l))
+                .collect();
+            if cards.is_empty() {
                 continue;
             }
-            format!("〈{}〉", trimmed)
+            cards.join("\n")
         } else {
             run.text
         };
@@ -225,6 +309,89 @@ pub fn merge_ocr_and_asr_cues(
     ocr_cues
 }
 
+fn crop_rgb24_region(
+    frame: &[u8],
+    frame_w: usize,
+    x0: usize,
+    y0: usize,
+    crop_w: usize,
+    crop_h: usize,
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(crop_w * crop_h * 3);
+    for y in y0..(y0 + crop_h) {
+        let row_start = (y * frame_w + x0) * 3;
+        let row_end = row_start + crop_w * 3;
+        out.extend_from_slice(&frame[row_start..row_end]);
+    }
+    out
+}
+
+#[derive(Debug, Clone)]
+struct OcrBox {
+    min_x: f64,
+    max_x: f64,
+    min_y: f64,
+    max_y: f64,
+    text: String,
+}
+
+fn cluster_caption_boxes_ltr(boxes: Vec<OcrBox>) -> String {
+    if boxes.is_empty() {
+        return String::new();
+    }
+    let mut sorted = boxes;
+    sorted.sort_by(|a, b| {
+        a.min_x
+            .total_cmp(&b.min_x)
+            .then_with(|| a.min_y.total_cmp(&b.min_y))
+    });
+
+    let mut clusters: Vec<Vec<OcrBox>> = Vec::new();
+    for b in sorted {
+        let bx_mid = (b.min_x + b.max_x) * 0.5;
+        let by_mid = (b.min_y + b.max_y) * 0.5;
+        let target = clusters.iter_mut().find(|cluster| {
+            let c_min_x = cluster.iter().map(|c| c.min_x).fold(f64::MAX, f64::min);
+            let c_max_x = cluster.iter().map(|c| c.max_x).fold(f64::MIN, f64::max);
+            let c_min_y = cluster.iter().map(|c| c.min_y).fold(f64::MAX, f64::min);
+            let c_max_y = cluster.iter().map(|c| c.max_y).fold(f64::MIN, f64::max);
+            let cx_mid = (c_min_x + c_max_x) * 0.5;
+            let cy_mid = (c_min_y + c_max_y) * 0.5;
+            (bx_mid - cx_mid).abs() <= 115.0 && (by_mid - cy_mid).abs() <= 65.0
+        });
+        match target {
+            Some(c) => c.push(b),
+            None => clusters.push(vec![b]),
+        }
+    }
+
+    // Order distinct cards left->right (= top->bottom in VTT), tie-breaking top->bottom
+    clusters.sort_by(|a, b| {
+        let ax = a.iter().map(|c| c.min_x).fold(f64::MAX, f64::min);
+        let bx = b.iter().map(|c| c.min_x).fold(f64::MAX, f64::min);
+        let ay = a.iter().map(|c| c.min_y).fold(f64::MAX, f64::min);
+        let by = b.iter().map(|c| c.min_y).fold(f64::MAX, f64::min);
+        ax.total_cmp(&bx).then_with(|| ay.total_cmp(&by))
+    });
+
+    clusters
+        .into_iter()
+        .map(|mut cluster| {
+            cluster.sort_by(|a, b| {
+                a.min_y
+                    .total_cmp(&b.min_y)
+                    .then_with(|| a.min_x.total_cmp(&b.min_x))
+            });
+            cluster
+                .into_iter()
+                .map(|b| b.text)
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn run_ocr_on_rgb_slice(
     engine: &OcrEngine,
     rgb_bytes: &[u8],
@@ -232,6 +399,7 @@ fn run_ocr_on_rgb_slice(
     height: usize,
     min_conf: f32,
     min_box_h: f64,
+    is_caption: bool,
 ) -> Result<String> {
     let Some(img_buf) = RgbImage::from_raw(width as u32, height as u32, rgb_bytes.to_vec()) else {
         return Ok(String::new());
@@ -239,7 +407,7 @@ fn run_ocr_on_rgb_slice(
     let dynamic_img = DynamicImage::ImageRgb8(img_buf);
     let results = engine.run_from_image(&dynamic_img)?;
 
-    let mut parts: Vec<(f64, f64, String)> = Vec::new();
+    let mut boxes: Vec<OcrBox> = Vec::new();
     for res in results {
         if res.confidence < min_conf {
             continue;
@@ -249,10 +417,12 @@ fn run_ocr_on_rgb_slice(
             continue;
         }
         let mut min_x = f64::MAX;
+        let mut max_x = f64::MIN;
         let mut min_y = f64::MAX;
         let mut max_y = f64::MIN;
         for pt in res.bounding_box.exterior().points() {
             min_x = min_x.min(pt.x());
+            max_x = max_x.max(pt.x());
             min_y = min_y.min(pt.y());
             max_y = max_y.max(pt.y());
         }
@@ -260,13 +430,27 @@ fn run_ocr_on_rgb_slice(
         if box_h < min_box_h {
             continue;
         }
-        parts.push((min_y, min_x, text.to_string()));
+        boxes.push(OcrBox {
+            min_x,
+            max_x,
+            min_y,
+            max_y,
+            text: text.to_string(),
+        });
     }
 
-    parts.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
-    let joined = parts
+    if is_caption {
+        return Ok(cluster_caption_boxes_ltr(boxes));
+    }
+
+    boxes.sort_by(|a, b| {
+        a.min_y
+            .total_cmp(&b.min_y)
+            .then_with(|| a.min_x.total_cmp(&b.min_x))
+    });
+    let joined = boxes
         .into_iter()
-        .map(|(_, _, t)| t)
+        .map(|b| b.text)
         .collect::<Vec<_>>()
         .join(" ");
     Ok(joined.trim().to_string())
@@ -408,5 +592,34 @@ mod tests {
         assert!(merged[0].is_monologue);
         assert_eq!(merged[0].reverb_score, 0.62);
         assert_eq!(merged[1].vtt_settings.as_deref(), Some("line:20%"));
+    }
+
+    #[test]
+    fn test_caption_clustering_left_to_right_is_top_to_bottom() {
+        let boxes = vec![
+            OcrBox {
+                min_x: 420.0,
+                max_x: 520.0,
+                min_y: 40.0,
+                max_y: 65.0,
+                text: "陆清安".into(),
+            },
+            OcrBox {
+                min_x: 430.0,
+                max_x: 540.0,
+                min_y: 70.0,
+                max_y: 95.0,
+                text: "妖魔躯状态".into(),
+            },
+            OcrBox {
+                min_x: 90.0,
+                max_x: 190.0,
+                min_y: 50.0,
+                max_y: 75.0,
+                text: "雪天妃".into(),
+            },
+        ];
+        let clustered = cluster_caption_boxes_ltr(boxes);
+        assert_eq!(clustered, "雪天妃\n陆清安 妖魔躯状态");
     }
 }
