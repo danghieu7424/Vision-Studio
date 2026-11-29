@@ -139,20 +139,7 @@ pub fn synthesize_aligned_dub(
     let batch_dir = tts_tmp_dir.join("Batch");
     std::fs::create_dir_all(&batch_dir)?;
 
-    let ort_dll = tts_model_dir.join("onnxruntime.dll");
-    if ort_dll.exists() {
-        let abs_dll = std::fs::canonicalize(&ort_dll).unwrap_or(ort_dll);
-        let clean_path = abs_dll
-            .to_string_lossy()
-            .trim_start_matches(r"\\?\")
-            .to_string();
-        tracing::info!("[TTS] Initializing ONNX Runtime from {}", clean_path);
-        let _committed = ort::init_from(&clean_path)
-            .map_err(|e| {
-                anyhow::anyhow!("Failed to init ONNX Runtime from {}: {:?}", clean_path, e)
-            })?
-            .commit();
-    }
+    let _committed = ort::init().commit();
 
     let events: Option<EventCallback> = Some(std::sync::Arc::new(|ev| {
         if let crate::core::events::TtsEvent::Log(msg) = ev {

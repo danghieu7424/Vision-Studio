@@ -472,7 +472,7 @@ checksum = "157a8ba7b480713b56f4c09fd13fc3e0a22a5dfab8097ba61cbc5feef950788a"
 dependencies = [
  "glob",
  "libc",
- "libloading 0.8.9",
+ "libloading",
 ]
 
 [[package]]
@@ -561,7 +561,7 @@ checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
 
 [[package]]
 name = "core-ingestion"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "core-types",
@@ -572,7 +572,7 @@ dependencies = [
 
 [[package]]
 name = "core-muxing"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "core-tts",
@@ -581,7 +581,7 @@ dependencies = [
 
 [[package]]
 name = "core-ontology"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "core-types",
@@ -594,7 +594,7 @@ dependencies = [
 
 [[package]]
 name = "core-perception"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "core-qa",
@@ -608,7 +608,7 @@ dependencies = [
 
 [[package]]
 name = "core-qa"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "core-ontology",
@@ -620,7 +620,7 @@ dependencies = [
 
 [[package]]
 name = "core-tts"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "core-types",
@@ -641,7 +641,7 @@ dependencies = [
 
 [[package]]
 name = "core-types"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -649,7 +649,7 @@ dependencies = [
 
 [[package]]
 name = "core-vlm"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -856,7 +856,7 @@ dependencies = [
 
 [[package]]
 name = "desktop-app"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1975,16 +1975,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "libloading"
-version = "0.9.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a1832accd5a4ca2795ace4d05d15c4039be15b62d3b950eff99746a990e3cc10"
-dependencies = [
- "cfg-if",
- "windows-link",
-]
-
-[[package]]
 name = "libm"
 version = "0.2.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2590,7 +2580,6 @@ version = "2.0.0-rc.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4a5df903c0d2c07b56950f1058104ab0c8557159f2741782223704de9be73c3c"
 dependencies = [
- "libloading 0.9.1",
  "ndarray",
  "ort-sys",
  "smallvec",
