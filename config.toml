@@ -14,8 +14,8 @@ output = "output"
 # genre = "modern_youth"
 # genre = "historical_drama"
 # genre = "xianxia_tutien"
-# genre = "urban_guardian_romance"
-genre = "urban_supernatural"
+genre = "urban_guardian_romance"
+# genre = "urban_supernatural"
 
 [ocr]
 # Vùng quét phụ đề thoại đáy màn hình: y_min,y_max,x_min,x_max (tỷ lệ 0.0 -> 1.0)

@@ -1,35 +1,36 @@
 [meta]
 genre_id = "urban_guardian_romance"
 display_name = "Đô Thị Hiện Đại / Đại Thúc - Thiếu Nữ / Thanh Xuân"
-style_guide = "Văn phong hiện đại, tự nhiên, đời thường và giàu cảm xúc. Giữ đúng sắc thái xưng hô 'chú - cháu' hoặc 'chú - nhóc' khi nữ chính gọi nam chính là '大叔' (chú) và nam chính đóng vai trò người giám hộ; chỉ chuyển sang 'chú - em' khi ngữ cảnh thể hiện rõ sự rung động tình cảm. Tuyệt đối không dùng từ ngữ cổ trang."
+style_guide = "Văn phong hiện đại, tự nhiên, giàu cảm xúc. Bám sát sự chuyển biến xưng hô theo từng giai đoạn tâm lý: giai đoạn mới quen dùng 'anh - em'; khi nữ chính đề phòng/chất vấn dùng 'tôi - anh'; sau khi chính thức chốt danh xưng 'chú - cháu' (tập 1) thì giữ nhất quán 'chú - cháu' trong giao tiếp đời thường, chỉ chuyển sang 'chú - em' hoặc 'anh - em' ở các tập sau khi phát sinh tình cảm. Tuyệt đối không dùng từ ngữ cổ trang."
 
 [default_archetypes]
-"Đại thúc / Người giám hộ -> Thiếu nữ (đời thường)" = { self = ["chú", "tôi"], target = ["cháu", "nhóc", "con bé", "Tiểu Ái"], forbidden = ["ta", "ngươi", "nàng", "thiếp", "bổn tọa"] }
-"Đại thúc -> Thiếu nữ (khi nảy sinh tình cảm)" = { self = ["chú", "anh"], target = ["em", "nhóc", "Tiểu Ái"], forbidden = ["ta", "nàng", "thiếp", "nương tử"] }
-"Thiếu nữ -> Đại thúc / Người giám hộ" = { self = ["cháu", "em"], target = ["chú"], forbidden = ["thiếp", "chàng", "phu quân", "bệ hạ"] }
-"Nam chính -> Chị gái hàng xóm (Bạch nguyệt quang)" = { self = ["em"], target = ["chị"], forbidden = ["đệ", "tỷ", "nàng", "thiếp"] }
-"Chị gái hàng xóm -> Nam chính" = { self = ["chị"], target = ["em", "Tranh Tranh"], forbidden = ["tỷ", "đệ", "chàng"] }
-"Phụ huynh / Người giám hộ -> Giáo viên" = { self = ["tôi"], target = ["thầy", "cô", "giáo viên"], forbidden = ["tại hạ", "tiên sinh", "đại nhân"] }
-"Giáo viên -> Phụ huynh / Học sinh" = { self = ["tôi", "thầy", "cô"], target = ["anh", "phụ huynh", "em"], forbidden = ["đồ nhi", "các hạ", "bổn tọa"] }
-"Bạn học -> Bạn học" = { self = ["tớ", "mình", "tao"], target = ["cậu", "bạn", "mày"], forbidden = ["đạo hữu", "huynh", "đệ"] }
+"Tần Việt -> Giang Tiểu Ái (trước khi chốt gọi chú)" = { self = ["anh"], target = ["em"], forbidden = ["tôi", "con", "ta", "ngươi", "nàng"] }
+"Tần Việt -> Giang Tiểu Ái (sau khi chốt gọi chú)" = { self = ["chú"], target = ["cháu", "Tiểu Ái"], forbidden = ["tôi", "con", "cậu", "anh", "ta"] }
+"Giang Tiểu Ái -> Tần Việt (mới gặp, nhờ giúp đỡ)" = { self = ["em"], target = ["anh"], forbidden = ["tôi", "cậu", "thiếp", "chàng"] }
+"Giang Tiểu Ái -> Tần Việt (đề phòng, chất vấn)" = { self = ["tôi"], target = ["anh"], forbidden = ["cậu", "mày", "ngươi"] }
+"Giang Tiểu Ái -> Tần Việt (sau khi chốt gọi chú)" = { self = ["cháu"], target = ["chú"], forbidden = ["tôi", "cậu", "anh", "em"] }
+"Tần Việt -> Giang Nhược Tuyết (Bạch nguyệt quang)" = { self = ["em", "tôi"], target = ["chị", "chị ấy"], forbidden = ["nàng", "thiếp", "tỷ"] }
+"Tần Việt -> Chú Trương (Chủ quán mì)" = { self = ["cháu"], target = ["chú Trương", "chú"], forbidden = ["tôi", "ta"] }
+"Chú Trương -> Tần Việt" = { self = ["chú"], target = ["Tiểu Việt", "cháu"], forbidden = ["cậu", "ngươi"] }
+"Dì họ -> Tần Việt" = { self = ["dì"], target = ["Tiểu Việt", "cháu"], forbidden = ["cô", "chị", "anh"] }
+"Tần Việt -> Dì họ" = { self = ["cháu"], target = ["dì"], forbidden = ["tôi", "em"] }
 
 [glossary]
-"橙橙" = "Tranh Tranh"
+"秦越" = "Tần Việt"
+"小越" = "Tiểu Việt"
+"江筱爱" = "Giang Tiểu Ái"
 "筱爱" = "Tiểu Ái"
-"小爱" = "Tiểu Ái"
+"江若雪" = "Giang Nhược Tuyết"
+"张叔" = "Chú Trương"
+"表姨妈" = "Dì họ"
 "大叔" = "Chú"
 "白月光" = "Bạch nguyệt quang"
 "邻家姐姐" = "Chị hàng xóm"
-"家长会" = "Họp phụ huynh"
-"收养" = "Nhận nuôi"
-"监护人" = "Người giám hộ"
-"百褶裙" = "Chân váy xếp ly"
-"内衣店" = "Cửa hàng nội y"
+"楼下牛肉面馆" = "Quán mì bò dưới lầu"
 
 [asr_homophone_traps]
-"小爱" = "Tiểu Ái (tên nữ chính 筱爱; ASR thường nhận nhầm đồng âm thành 小爱 — luôn giữ là tên riêng Tiểu Ái, không dịch nghĩa là 'tình yêu nhỏ')."
-"程程" = "Tranh Tranh (tên nam chính 橙橙; ASR dễ nhận nhầm thành 程程 hoặc 成成 — chuẩn hóa thành Tranh Tranh)."
-"成成" = "Tranh Tranh (lỗi ASR từ tên nam chính 橙橙)."
-"大叔" = "Chú (cách nữ chính gọi nam chính; dịch là 'chú', không dịch thành 'bác' hay 'ông chú' gây cảm giác quá già)."
-"带娃" = "Chăm nhóc / trông trẻ (cách nói đùa của nam chính khi chăm sóc nữ chính 18 tuổi; không dịch cứng nhắc thành 'bế em bé')."
-"老师" = "Thầy / Cô giáo (bối cảnh trường học hiện đại; không đổi thành sư phụ)."
+"江筱爱" = "Giang Tiểu Ái (không dịch thành Giang Tiêu Ái hay Giang Hiểu Ái; tên gọi tắt là Tiểu Ái)."
+"小爱" = "Tiểu Ái (lỗi ASR đồng âm từ 筱爱)."
+"她" = "Nếu Tiểu Ái nhắc về mẹ mình (Giang Nhược Tuyết), bắt buộc dịch là 'mẹ' hoặc 'mẹ tôi', tuyệt đối không dịch là 'cô ấy'."
+"我" = "Xét kỹ người nói: trong câu '以前我跟你妈妈也来这吃过饭', '我' là Tần Việt tự xưng ('anh'), không phải 'bố'."
+"洗" = "Nếu nhân vật đang cầm quần áo bỏ vào máy giặt, dịch là 'giặt / đem đi giặt', không dịch là 'tắm'."
