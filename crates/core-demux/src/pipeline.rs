@@ -51,6 +51,9 @@ pub fn resolve_mdx_model(explicit: Option<&Path>) -> Result<PathBuf> {
 /// `tmp_dir` is the `<input_dir>/.tmp_<stem>` work directory, `freezes` the TTS freeze points
 /// (already added to `align_aac`'s timeline). Existing demux/stem artifacts are reused unless
 /// `force_stems` is set; the mix itself is always re-rendered and re-encoded.
+///
+/// The mix AAC is hard-trimmed to the same duration as the freeze-stretched video so that
+/// switching between "Âm thanh gốc" and "Thuyết minh" in the MKV never desyncs.
 #[allow(clippy::too_many_arguments)]
 pub fn build_dub_mix(
     video: &Path,
@@ -61,6 +64,7 @@ pub fn build_dub_mix(
     threads: usize,
     config: &MixConfig,
     force_stems: bool,
+    original_video_duration_ms: u64,
 ) -> Result<DubMixOutput> {
     let audio_dir = tmp_dir.join("Audio");
     std::fs::create_dir_all(&audio_dir)?;
@@ -119,8 +123,16 @@ pub fn build_dub_mix(
     )
     .context("Không ghi được mix_stats.json")?;
 
+    // Compute exact stretched video duration so the AAC track matches the video track
+    // in the MKV — switching between "Âm thanh gốc" and "Thuyết minh" will not desync.
+    let total_freeze_ms: u64 = crate::mix::normalize_freezes(freezes)
+        .iter()
+        .map(|f| f.freeze_ms)
+        .sum();
+    let target_duration_sec = (original_video_duration_ms + total_freeze_ms) as f64 / 1000.0;
+
     let mix_aac = audio_dir.join("mix.aac");
-    encode_aac_pipe(&mix, &mix_aac, 192)?;
+    encode_aac_pipe(&mix, &mix_aac, 192, Some(target_duration_sec))?;
 
     tracing::info!(
         "[Mix] {:.1}s | peak {:.3} → {:.3} | clip trước limiter: {} mẫu | ducking {} ({:.0}%) → {}",

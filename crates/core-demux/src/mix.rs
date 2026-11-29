@@ -574,31 +574,45 @@ pub fn render_mix(
 }
 
 /// Encode the f32 mix to AAC (48 kHz) through an FFmpeg `f32le` pipe.
-pub fn encode_aac_pipe(audio: &Stereo, output: &Path, bitrate_kbps: u32) -> Result<()> {
+///
+/// When `target_duration_sec` is provided, the output is hard-trimmed to exactly that length
+/// so it matches the stretched video track and switching audio tracks in the MKV never desyncs.
+pub fn encode_aac_pipe(
+    audio: &Stereo,
+    output: &Path,
+    bitrate_kbps: u32,
+    target_duration_sec: Option<f64>,
+) -> Result<()> {
     if let Some(parent) = output.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    let mut args = vec![
+        "-y".to_string(),
+        "-v".to_string(),
+        "error".to_string(),
+        "-f".to_string(),
+        "f32le".to_string(),
+        "-ac".to_string(),
+        "2".to_string(),
+        "-ar".to_string(),
+        audio.sample_rate.to_string(),
+        "-i".to_string(),
+        "pipe:0".to_string(),
+        "-c:a".to_string(),
+        "aac".to_string(),
+        "-b:a".to_string(),
+        format!("{}k", bitrate_kbps),
+        "-ar".to_string(),
+        "48000".to_string(),
+    ];
+    if let Some(dur) = target_duration_sec {
+        args.push("-t".to_string());
+        args.push(format!("{:.6}", dur));
+    }
+    args.push(output.to_string_lossy().to_string());
+
     let mut child = Command::new("ffmpeg")
-        .args([
-            "-y",
-            "-v",
-            "error",
-            "-f",
-            "f32le",
-            "-ac",
-            "2",
-            "-ar",
-            &audio.sample_rate.to_string(),
-            "-i",
-            "pipe:0",
-            "-c:a",
-            "aac",
-            "-b:a",
-            &format!("{}k", bitrate_kbps),
-            "-ar",
-            "48000",
-        ])
-        .arg(output)
+        .args(&args)
         .stdin(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()

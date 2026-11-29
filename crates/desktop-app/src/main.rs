@@ -824,6 +824,7 @@ async fn process_video_pipeline(
                 align_aac_opt.as_deref(),
                 &freezes,
                 opts,
+                duration_ms,
             )?;
             let mkvmerge_bin = resolve_mkvmerge(opts.mkvmerge_path.as_deref());
             // Người dùng đã tắt hẳn giọng gốc trong mix -> không đóng gói track "Âm thanh gốc" nữa.
@@ -854,12 +855,16 @@ async fn process_video_pipeline(
 
 /// Build (or reuse) the 3-stream dub mix (`dub + vocals + background`, ducking + limiter) so the
 /// muxed `.mkv` carries the mixed track instead of the dry `align.aac`.
+/// `duration_ms` is the **original** (pre-freeze) video duration, used together with `freezes`
+/// to hard-trim `mix.aac` to exactly the stretched video length — switching audio tracks in the
+/// MKV never desyncs.
 fn build_dub_track(
     video_path: &Path,
     tmp_dir: &Path,
     align_aac: Option<&Path>,
     freezes: &[core_tts::VideoFreezeSegment],
     opts: &PipelineOptions,
+    duration_ms: u64,
 ) -> anyhow::Result<Option<PathBuf>> {
     let Some(aac) = align_aac.filter(|path| path.exists()) else {
         return Ok(None);
@@ -893,6 +898,7 @@ fn build_dub_track(
         opts.tts_threads,
         &opts.mix,
         false,
+        duration_ms,
     )?;
     Ok(Some(out.mix_aac))
 }
