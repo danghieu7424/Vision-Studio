@@ -570,7 +570,8 @@ pub fn build_scene_prompt(
     }
 
     prompt.push_str(
-        "Trả về DUY NHẤT định dạng TOON (KHÔNG giải thích, KHÔNG markdown, KHÔNG JSON), mỗi dòng 5 cột cách nhau bởi dấu `|`:\n\
+        "ASR Whisper/Sherpa nếu có chỉ là chứng cứ đối chiếu: giữ OCR làm văn bản nguồn, không thay lời OCR bằng ASR khi không được OCR hoặc ngữ cảnh hình ảnh ủng hộ.\n\
+        Trả về DUY NHẤT định dạng TOON (KHÔNG giải thích, KHÔNG markdown, KHÔNG JSON), mỗi dòng 5 cột cách nhau bởi dấu `|`:\n\
         cues[N]{id,spk,lst,ori,vi}:\n\
         1|CHAR_A|CHAR_B|你在干什么|Ngươi đang làm gì vậy?\n\
         QUY TẮC BẮT BUỘC:\n\
@@ -595,6 +596,20 @@ pub fn build_scene_prompt(
             "CUE[{}]: speaker={}{} | text={}\n",
             cue.id, speaker_hint, mode_tag, single_line_text
         ));
+        if let Some(evidence) = &cue.asr_evidence {
+            if !evidence.whisper.is_empty() {
+                prompt.push_str(&format!(
+                    "  ASR Whisper corroboration (not replacement): {:?}\n",
+                    evidence.whisper
+                ));
+            }
+            if !evidence.sherpa.is_empty() {
+                prompt.push_str(&format!(
+                    "  ASR Sherpa corroboration (not replacement): {:?}\n",
+                    evidence.sherpa
+                ));
+            }
+        }
     }
 
     prompt

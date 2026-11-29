@@ -244,6 +244,7 @@ mod tests {
                 start_ms: (i as u64 - 1) * 30_000,
                 end_ms: (i as u64) * 30_000,
                 raw_text: format!("Line {}", i),
+                asr_evidence: None,
                 vtt_settings: None,
                 active_face_id: None,
                 is_monologue: false,

@@ -1,7 +1,9 @@
 //! Multimodal perception: native PaddleOCR ONNX + Whisper ASR (`whisper-rs`) with energy VAD,
 //! DSP reverb/monologue detection, and crowd-chorus classification.
 
+pub mod denoise;
 pub mod ocr;
+pub mod sherpa;
 
 use anyhow::{Context, Result};
 use core_types::{RawSubtitleCue, SpeechMode};
@@ -179,6 +181,7 @@ pub fn transcribe_wav_with_whisper(
                 start_ms,
                 end_ms,
                 raw_text: text.to_string(),
+                asr_evidence: None,
                 vtt_settings: Some("line:90%".to_string()),
                 active_face_id: None,
                 is_monologue: false,
@@ -308,6 +311,7 @@ mod tests {
             start_ms: 0,
             end_ms: 2000,
             raw_text: "参见宗主".into(),
+            asr_evidence: None,
             vtt_settings: None,
             active_face_id: None,
             is_monologue: false,

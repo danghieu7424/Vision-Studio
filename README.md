@@ -8,7 +8,7 @@
 | --- | --- |
 | `crates/core-types` | Kiểu dữ liệu dùng chung (`RawSubtitleCue`, `SceneChunk`, `DirectedPronounEdge`, `TranslatedCue`, `FinalSubtitleCue`) |
 | `crates/core-ingestion` | `ffmpeg`/`ffprobe`: đo thời lượng, tách audio 16kHz mono, phát hiện chuyển cảnh, gom `SceneChunk` |
-| `crates/core-perception` | Phân tích độ vang DSP (`compute_reverb_score`), phân loại thoại (`InnerMonologue`, `CrowdChorus`, `OffScreen`, `NarratorSystem`), gọi `ocr-cli.exe` |
+| `crates/core-perception` | PaddleOCR ONNX; Whisper + Sherpa SenseVoice trên stem vocals đã khử nhiễu; phân tích độ vang DSP; nhóm recurrence watermark không gộp cue |
 | `crates/core-ontology` | Đồ thị quan hệ có hướng (`petgraph`), nạp `genres/*.toml`, `SeriesStateStack` (hồi ức), `ScenePresenceStack` |
 | `crates/core-vlm` | `VramOrchestrator` (RAII giải phóng VRAM tuần tự), `OllamaVlmBackend`, `GlossaryFallbackBackend`, vòng lặp QA-retry |
 | `crates/core-qa` | `PronounLinter` chống đảo vai xưng hô, tính CPS, ngắt 2 dòng, xuất `.vi.vtt` & `.vi.srt` |
@@ -24,6 +24,8 @@
 - Node.js + npm (để biên dịch `frontend/dist`)
 - Tùy chọn: `reference/OCR/ocr-cli/ocr-cli.exe` (OCR hardsub) và Ollama (`qwen2.5vl:3b`) cho suy luận VLM cục bộ
 - Tùy chọn: `models/Demux/Kim_Vocal_2.onnx` (hoặc trỏ `--model`) cho bước tách stem; fallback `reference/models/Kim_Vocal_2.onnx`
+- `reference/models/deepfilter/deep-filter.exe` (hoặc `DEEP_FILTER_BIN`) để khử nhiễu `Audio/vocals.wav` trước khi chạy cả Whisper và Sherpa.
+- Sherpa SenseVoice tải `model.int8.onnx` và `tokens.txt` lần đầu vào `models/ASR/sherpa-sensevoice/`; cần truy cập Hugging Face khi tải lần đầu. Ngôn ngữ mặc định tự nhận diện, có thể cấu hình `[asr].sherpa_language`.
 
 ## Lệnh kiểm tra & chạy
 
@@ -47,5 +49,6 @@ cargo run --package desktop-app -- --cli --input input/S02E001.mp4 --output outp
 
 ## Giới hạn hiện tại
 
-- `core-vlm` sử dụng `OllamaVlmBackend` (HTTP) hoặc `GlossaryFallbackBackend` (khi không có VLM server); tích hợp `llama-cpp-2` / `whisper-rs` trực tiếp chưa bật trong bản build mặc định để tránh phụ thuộc `libclang`/CUDA SDK khi biên dịch.
-- `core-perception` sử dụng DSP autocorrelation + `reference/OCR/ocr-cli/ocr-cli.exe` cho hardsub; chưa nhúng trực tiếp trọng số TalkNet/SCRFD ONNX vào binary.
+- Bộ lọc watermark chỉ xét text OCR lặp cách nhau theo ngưỡng cấu hình hoặc tồn tại lâu; VLM chỉ xóa dòng có phân loại overlay và độ tin cậy cao. Cue OCR gốc, cue một ký tự và các dòng còn lại trong cùng cue được giữ nguyên; kết quả kèm `OCR/caption_filter_report.json`.
+- Sherpa/Whisper là hai nguồn chứng cứ riêng; Sherpa không được gộp thành cue cuối. ASR vẫn có thể nhầm từ đồng âm, nên kết quả phải được đối chiếu OCR/ngữ cảnh.
+- Windows `cargo test --workspace` hiện có thể thất bại khi linker trộn runtime MSVC tĩnh/động từ các phụ thuộc native `core-tts`/`ort`; `cargo check` và strict Clippy là cổng kiểm tra riêng, không thay thế việc chạy thử bản release.

@@ -7,7 +7,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use core_demux::{MixConfig, build_dub_mix};
+use core_demux::{MixConfig, build_dub_mix, ensure_audio_stems};
 use core_ingestion::{
     chunk_cues_into_scenes_with_limit, detect_scene_cuts, extract_audio_16khz_mono,
     extract_keyframe, probe_duration_ms,
@@ -15,15 +15,19 @@ use core_ingestion::{
 use core_muxing::{mux_to_mkv, resolve_mkvmerge, stretch_video_if_needed};
 use core_ontology::{DirectedRelationshipGraph, GenreProfile};
 use core_perception::{
+    denoise::denoise_vocals,
     enrich_cues_with_audio_dsp,
     ocr::{
-        NormalizedRoi, OcrRoiConfig, export_raw_vtt, extract_ocr_separated, merge_ocr_and_asr_cues,
+        NormalizedRoi, OcrRoiConfig,
+        caption_filter::{RecurrenceSettings, find_recurrent_text_candidates},
+        export_raw_vtt, extract_ocr_separated, merge_ocr_and_asr_cues,
     },
+    sherpa::transcribe_wav_with_sherpa,
     transcribe_wav_with_whisper,
 };
 use core_qa::export_vi_vtt;
 use core_tts::synthesize_aligned_dub;
-use core_types::{DirectedPronounEdge, FinalSubtitleCue, RawSubtitleCue};
+use core_types::{AsrEvidence, DirectedPronounEdge, FinalSubtitleCue, RawSubtitleCue, SharedFrame};
 use core_vlm::{
     GeminiVlmBackend, GlossaryFallbackBackend, OllamaVlmBackend, OpenAiCompatibleBackend,
     VlmBackend, translate_scene_with_qa, vram_manager::VramOrchestrator,
@@ -31,7 +35,8 @@ use core_vlm::{
 use rust_embed::Embed;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, hash_map::DefaultHasher},
+    hash::{Hash, Hasher},
     net::SocketAddr,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -133,6 +138,7 @@ enum BackendKind {
 struct AppConfig {
     paths: PathsConfig,
     ocr: OcrSectionConfig,
+    asr: AsrSectionConfig,
     vlm: VlmSectionConfig,
     tts: TtsSectionConfig,
     muxing: MuxingSectionConfig,
@@ -155,6 +161,18 @@ struct OcrSectionConfig {
     caption_roi: Option<String>,
     subtitle_fps: Option<u32>,
     caption_fps: Option<u32>,
+    caption_filter_enabled: Option<bool>,
+    caption_repeat_min_occurrences: Option<usize>,
+    caption_repeat_min_separation_seconds: Option<u64>,
+    caption_long_dwell_seconds: Option<u64>,
+    caption_filter_confidence: Option<f32>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(default)]
+struct AsrSectionConfig {
+    sherpa_enabled: Option<bool>,
+    sherpa_language: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -255,6 +273,9 @@ struct PipelineOptions {
     api_base: Option<String>,
     rate_limit_ms: u64,
     roi_cfg: OcrRoiConfig,
+    caption_filter: CaptionFilterOptions,
+    sherpa_enabled: bool,
+    sherpa_language: Option<String>,
     tts_enabled: bool,
     tts_voice: String,
     tts_threads: usize,
@@ -269,6 +290,52 @@ struct PipelineOptions {
     force_mux: bool,
 }
 
+#[derive(Clone, Copy)]
+struct CaptionFilterOptions {
+    enabled: bool,
+    min_occurrences: usize,
+    min_separation_ms: u64,
+    long_dwell_ms: u64,
+    confidence_threshold: f32,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct CaptionFilterReport {
+    version: u32,
+    signature: u64,
+    candidates: Vec<CaptionCandidateReview>,
+    removed_cue_ids: Vec<usize>,
+    edits: Vec<CaptionCueEdit>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct CaptionCueEdit {
+    cue_id: usize,
+    raw_text: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct CaptionCandidateReview {
+    text: String,
+    cue_ids: Vec<usize>,
+    occurrences: usize,
+    regions: Vec<String>,
+    classification: String,
+    confidence: f32,
+    rationale: String,
+    suppressed_lines: Vec<String>,
+    affected_cue_ids: Vec<usize>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CaptionAgentResponse {
+    classification: String,
+    confidence: f32,
+    rationale: String,
+    #[serde(default)]
+    suppress_lines: Vec<String>,
+}
+
 impl Default for PipelineOptions {
     fn default() -> Self {
         Self {
@@ -277,6 +344,15 @@ impl Default for PipelineOptions {
             api_base: None,
             rate_limit_ms: 4500,
             roi_cfg: OcrRoiConfig::default(),
+            caption_filter: CaptionFilterOptions {
+                enabled: true,
+                min_occurrences: 2,
+                min_separation_ms: 8_000,
+                long_dwell_ms: 20_000,
+                confidence_threshold: 0.9,
+            },
+            sherpa_enabled: true,
+            sherpa_language: None,
             tts_enabled: true,
             tts_voice: "Trúc Ly".to_string(),
             tts_threads: 4,
@@ -407,6 +483,27 @@ async fn run_cli_mode(args: &[String]) -> anyhow::Result<()> {
             subtitle_fps: cfg.ocr.subtitle_fps.unwrap_or(10),
             caption_fps: cfg.ocr.caption_fps.unwrap_or(5),
         },
+        caption_filter: CaptionFilterOptions {
+            enabled: cfg.ocr.caption_filter_enabled.unwrap_or(true),
+            min_occurrences: cfg.ocr.caption_repeat_min_occurrences.unwrap_or(2).max(2),
+            min_separation_ms: cfg
+                .ocr
+                .caption_repeat_min_separation_seconds
+                .unwrap_or(8)
+                .saturating_mul(1000),
+            long_dwell_ms: cfg
+                .ocr
+                .caption_long_dwell_seconds
+                .unwrap_or(20)
+                .saturating_mul(1000),
+            confidence_threshold: cfg
+                .ocr
+                .caption_filter_confidence
+                .unwrap_or(0.9)
+                .clamp(0.0, 1.0),
+        },
+        sherpa_enabled: cfg.asr.sherpa_enabled.unwrap_or(true),
+        sherpa_language: cfg.asr.sherpa_language.clone(),
         tts_enabled: cfg.tts.enabled,
         tts_voice: cfg.tts.voice,
         tts_threads: cfg.tts.threads,
@@ -620,6 +717,444 @@ fn build_vlm_backend(
     }
 }
 
+async fn classify_recurrent_ocr_cues(
+    backend: &dyn VlmBackend,
+    video_path: &Path,
+    ocr_cues: &[RawSubtitleCue],
+    asr_cues: &[RawSubtitleCue],
+    report_path: &Path,
+    options: CaptionFilterOptions,
+    force_review: bool,
+) -> anyhow::Result<(Vec<RawSubtitleCue>, CaptionFilterReport)> {
+    let candidates = if options.enabled {
+        find_recurrent_text_candidates(
+            ocr_cues,
+            RecurrenceSettings {
+                min_occurrences: options.min_occurrences,
+                min_separation_ms: options.min_separation_ms,
+                long_dwell_ms: options.long_dwell_ms,
+            },
+        )
+    } else {
+        Vec::new()
+    };
+    let signature_payload = serde_json::to_vec(&(
+        &candidates,
+        asr_cues,
+        backend.name(),
+        options.enabled,
+        options.min_occurrences,
+        options.min_separation_ms,
+        options.long_dwell_ms,
+        options.confidence_threshold,
+    ))?;
+    let mut hasher = DefaultHasher::new();
+    signature_payload.hash(&mut hasher);
+    let signature = hasher.finish();
+
+    if !force_review
+        && let Ok(contents) = std::fs::read_to_string(report_path)
+        && let Ok(cached) = serde_json::from_str::<CaptionFilterReport>(&contents)
+        && cached.version == 2
+        && cached.signature == signature
+    {
+        let filtered = apply_caption_filter_report(ocr_cues, &cached);
+        return Ok((filtered, cached));
+    }
+
+    let cue_by_id: HashMap<usize, &RawSubtitleCue> =
+        ocr_cues.iter().map(|cue| (cue.id, cue)).collect();
+    let mut reviews = Vec::with_capacity(candidates.len());
+    let mut removed_cue_ids = Vec::new();
+    let mut edits = HashMap::<usize, String>::new();
+
+    for candidate in candidates {
+        let candidate_cues: Vec<&RawSubtitleCue> = candidate
+            .cue_ids
+            .iter()
+            .filter_map(|id| cue_by_id.get(id).copied())
+            .collect();
+        let overlapping_asr: Vec<&RawSubtitleCue> = asr_cues
+            .iter()
+            .filter(|asr| {
+                candidate_cues
+                    .iter()
+                    .any(|ocr| overlap_ms(ocr.start_ms, ocr.end_ms, asr.start_ms, asr.end_ms) > 0)
+            })
+            .collect();
+        let mut review = CaptionCandidateReview {
+            text: candidate.text.clone(),
+            cue_ids: candidate.cue_ids.clone(),
+            occurrences: candidate.occurrences,
+            regions: candidate.regions.clone(),
+            classification: "uncertain".to_string(),
+            confidence: 0.0,
+            rationale: "No visual classification was available; kept conservatively.".to_string(),
+            suppressed_lines: Vec::new(),
+            affected_cue_ids: Vec::new(),
+        };
+
+        if backend.name() != "glossary-fallback" {
+            let frames = candidate_sample_times(&candidate_cues)
+                .into_iter()
+                .filter_map(|ts| extract_keyframe(video_path, ts).ok())
+                .collect::<Vec<_>>();
+            if !frames.is_empty() {
+                let frames = make_caption_contact_sheet(&frames)
+                    .map(|frame| vec![frame])
+                    .unwrap_or_else(|| frames.into_iter().take(1).collect());
+                let evidence = serde_json::json!({
+                    "candidate_text": candidate.text,
+                    "occurrence_count": candidate.occurrences,
+                    "first_start_ms": candidate.first_start_ms,
+                    "last_end_ms": candidate.last_end_ms,
+                    "ocr_regions": candidate.regions,
+                    "candidate_ocr_lines": candidate_cues.iter()
+                        .flat_map(|cue| cue.raw_text.lines().map(str::trim))
+                        .filter(|line| !line.is_empty())
+                        .collect::<Vec<_>>(),
+                    "overlapping_asr_text": overlapping_asr.iter().map(|cue| {
+                        serde_json::json!({"start_ms": cue.start_ms, "end_ms": cue.end_ms, "text": cue.raw_text})
+                    }).collect::<Vec<_>>(),
+                });
+                let prompt = format!(
+                    "Classify the repeated OCR text in the supplied video frames. It may move across the screen, overlap dialogue subtitles, or be part of the filmed scene. Do not infer from repetition alone. A persistent non-diegetic channel/platform watermark, creator credit, or UI overlay is `persistent_overlay`; text physically belonging to a sign, object, character label, or story card is `in_scene_text`; spoken subtitle content is `dialogue`; otherwise use `uncertain`. ASR text is supporting evidence only, not a rule. Return one JSON object only: {{\"classification\":\"persistent_overlay|in_scene_text|dialogue|uncertain\",\"confidence\":0.0,\"rationale\":\"short reason\",\"suppress_lines\":[\"exact complete OCR lines from candidate_ocr_lines that are definitely the overlay; otherwise empty\"]}}. Never return a line that is not copied exactly from candidate_ocr_lines. Evidence: {evidence}"
+                );
+                match backend.translate_json(prompt, frames).await {
+                    Ok(raw) => {
+                        if let Some(response) = parse_caption_agent_response(&raw) {
+                            review.classification = response.classification.to_lowercase();
+                            review.confidence = response.confidence.clamp(0.0, 1.0);
+                            review.rationale = response.rationale;
+                            if review.classification == "persistent_overlay"
+                                && review.confidence >= options.confidence_threshold
+                            {
+                                for line in response.suppress_lines {
+                                    if let Some(source_line) = candidate_cues
+                                        .iter()
+                                        .flat_map(|cue| cue.raw_text.lines().map(str::trim))
+                                        .find(|source| {
+                                            normalize_caption_line(source)
+                                                == normalize_caption_line(&line)
+                                        })
+                                        && !review.suppressed_lines.iter().any(|known| {
+                                            normalize_caption_line(known)
+                                                == normalize_caption_line(source_line)
+                                        })
+                                    {
+                                        review.suppressed_lines.push(source_line.to_string());
+                                    }
+                                }
+                            }
+                        } else {
+                            review.rationale =
+                                "The visual classifier returned an invalid response; kept conservatively."
+                                    .to_string();
+                            tracing::warn!(
+                                "Caption classifier returned invalid JSON for candidate {:?}",
+                                candidate.text
+                            );
+                        }
+                    }
+                    Err(error) => {
+                        review.rationale =
+                            format!("Visual classifier failed; kept conservatively: {error:#}");
+                        tracing::warn!(
+                            "Caption classifier failed for candidate {:?}: {error:#}",
+                            candidate.text
+                        );
+                    }
+                }
+            } else {
+                review.rationale =
+                    "Could not extract context frames; kept conservatively.".to_string();
+            }
+        }
+
+        if !review.suppressed_lines.is_empty() {
+            for cue in &candidate_cues {
+                let mut kept_lines = Vec::new();
+                let mut changed = false;
+                let current_text = edits.get(&cue.id).unwrap_or(&cue.raw_text);
+                for line in current_text.lines() {
+                    let should_suppress = review.suppressed_lines.iter().any(|suppressed| {
+                        normalize_caption_line(line.trim()) == normalize_caption_line(suppressed)
+                    });
+                    let corroborated_as_speech = should_suppress
+                        && overlapping_asr.iter().any(|asr| {
+                            overlap_ms(cue.start_ms, cue.end_ms, asr.start_ms, asr.end_ms) > 0
+                                && text_overlap_ratio(line.trim(), &asr.raw_text) >= 0.5
+                        });
+                    if should_suppress && !corroborated_as_speech {
+                        changed = true;
+                    } else {
+                        kept_lines.push(line);
+                    }
+                }
+                if changed {
+                    review.affected_cue_ids.push(cue.id);
+                    if kept_lines.is_empty() {
+                        removed_cue_ids.push(cue.id);
+                    } else {
+                        edits.insert(cue.id, kept_lines.join("\n"));
+                    }
+                }
+            }
+        }
+        reviews.push(review);
+    }
+
+    removed_cue_ids.sort_unstable();
+    removed_cue_ids.dedup();
+    let report = CaptionFilterReport {
+        version: 2,
+        signature,
+        candidates: reviews,
+        removed_cue_ids,
+        edits: edits
+            .into_iter()
+            .map(|(cue_id, raw_text)| CaptionCueEdit { cue_id, raw_text })
+            .collect(),
+    };
+    let filtered = apply_caption_filter_report(ocr_cues, &report);
+    Ok((filtered, report))
+}
+
+fn normalize_caption_line(text: &str) -> String {
+    text.chars()
+        .filter(|ch| ch.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn apply_caption_filter_report(
+    cues: &[RawSubtitleCue],
+    report: &CaptionFilterReport,
+) -> Vec<RawSubtitleCue> {
+    cues.iter()
+        .filter(|cue| !report.removed_cue_ids.contains(&cue.id))
+        .cloned()
+        .map(|mut cue| {
+            if let Some(edit) = report.edits.iter().find(|edit| edit.cue_id == cue.id) {
+                cue.raw_text.clone_from(&edit.raw_text);
+            }
+            cue
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod caption_filter_tests {
+    use super::*;
+    use core_types::SpeechMode;
+
+    #[test]
+    fn caption_filter_edits_only_matching_line_and_keeps_cue_timing() {
+        let cue = RawSubtitleCue {
+            id: 17,
+            start_ms: 1_200,
+            end_ms: 2_800,
+            raw_text: "Creator@Channel\n嗯".to_string(),
+            asr_evidence: None,
+            vtt_settings: Some("line:20%".to_string()),
+            active_face_id: None,
+            is_monologue: false,
+            is_crowd_chorus: false,
+            speech_mode: SpeechMode::DirectDialogue,
+            reverb_score: 0.0,
+        };
+        let report = CaptionFilterReport {
+            version: 2,
+            signature: 0,
+            candidates: Vec::new(),
+            removed_cue_ids: Vec::new(),
+            edits: vec![CaptionCueEdit {
+                cue_id: 17,
+                raw_text: "嗯".to_string(),
+            }],
+        };
+
+        let filtered = apply_caption_filter_report(&[cue], &report);
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].raw_text, "嗯");
+        assert_eq!(filtered[0].start_ms, 1_200);
+        assert_eq!(filtered[0].end_ms, 2_800);
+    }
+}
+
+fn candidate_sample_times(cues: &[&RawSubtitleCue]) -> Vec<u64> {
+    let mut sorted = cues.to_vec();
+    sorted.sort_by_key(|cue| cue.start_ms);
+    let mut times = Vec::new();
+    if let Some(first) = sorted.first() {
+        times.push(first.start_ms + first.end_ms.saturating_sub(first.start_ms) / 2);
+    }
+    if sorted.len() > 2 {
+        let middle = sorted[sorted.len() / 2];
+        times.push(middle.start_ms + middle.end_ms.saturating_sub(middle.start_ms) / 2);
+    }
+    if let Some(last) = sorted.last()
+        && sorted.len() > 1
+    {
+        times.push(last.start_ms + last.end_ms.saturating_sub(last.start_ms) / 2);
+    }
+    if sorted.len() == 1 {
+        let cue = sorted[0];
+        if cue.end_ms.saturating_sub(cue.start_ms) >= 3_000 {
+            times.push(cue.start_ms + cue.end_ms.saturating_sub(cue.start_ms) / 4);
+            times.push(cue.start_ms + cue.end_ms.saturating_sub(cue.start_ms) * 3 / 4);
+        }
+    }
+    times.sort_unstable();
+    times.dedup();
+    times.into_iter().take(3).collect()
+}
+
+fn make_caption_contact_sheet(frames: &[SharedFrame]) -> Option<SharedFrame> {
+    let first = frames.first()?;
+    let width = first.width;
+    let frame_height = first.height;
+    let mut sheet = image::RgbImage::new(width, frame_height.saturating_mul(frames.len() as u32));
+    for (index, frame) in frames.iter().enumerate() {
+        let decoded = image::load_from_memory(&frame.jpeg_bytes).ok()?.to_rgb8();
+        if decoded.width() != width || decoded.height() != frame_height {
+            return None;
+        }
+        image::GenericImage::copy_from(
+            &mut sheet,
+            &decoded,
+            0,
+            frame_height.saturating_mul(index as u32),
+        )
+        .ok()?;
+    }
+    let mut encoded = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgb8(sheet)
+        .write_to(&mut encoded, image::ImageFormat::Jpeg)
+        .ok()?;
+    Some(SharedFrame {
+        timestamp_ms: first.timestamp_ms,
+        width,
+        height: frame_height.saturating_mul(frames.len() as u32),
+        jpeg_bytes: Arc::from(encoded.into_inner()),
+    })
+}
+
+fn parse_caption_agent_response(raw: &str) -> Option<CaptionAgentResponse> {
+    if let Ok(response) = serde_json::from_str(raw.trim()) {
+        return Some(response);
+    }
+    let start = raw.find('{')?;
+    let end = raw.rfind('}')?;
+    serde_json::from_str(&raw[start..=end]).ok()
+}
+
+fn text_overlap_ratio(left: &str, right: &str) -> f32 {
+    let normalize = |text: &str| {
+        text.chars()
+            .filter(|ch| ch.is_alphanumeric() || ('\u{4E00}'..='\u{9FFF}').contains(ch))
+            .flat_map(char::to_lowercase)
+            .collect::<String>()
+    };
+    let left = normalize(left);
+    let right = normalize(right);
+    if left.is_empty() || right.is_empty() {
+        return 0.0;
+    }
+    if left.contains(&right) || right.contains(&left) {
+        return 1.0;
+    }
+    let left_chars: Vec<char> = left.chars().collect();
+    let right_chars: Vec<char> = right.chars().collect();
+    let common = left_chars
+        .iter()
+        .filter(|ch| right_chars.contains(ch))
+        .count();
+    common as f32 / left_chars.len().min(right_chars.len()) as f32
+}
+
+fn overlap_ms(a_start: u64, a_end: u64, b_start: u64, b_end: u64) -> u64 {
+    a_end.min(b_end).saturating_sub(a_start.max(b_start))
+}
+
+fn file_is_current(input: &Path, output: &Path) -> bool {
+    let Ok(input_meta) = input.metadata() else {
+        return false;
+    };
+    let Ok(output_meta) = output.metadata() else {
+        return false;
+    };
+    output_meta.len() > 0 && input_meta.modified().ok() <= output_meta.modified().ok()
+}
+
+fn overlapping_asr_texts(cue: &RawSubtitleCue, asr: &[RawSubtitleCue]) -> Vec<String> {
+    let mut matches: Vec<(u64, String)> = asr
+        .iter()
+        .filter_map(|evidence| {
+            let overlap = overlap_ms(cue.start_ms, cue.end_ms, evidence.start_ms, evidence.end_ms);
+            (overlap > 0).then(|| (overlap, evidence.raw_text.clone()))
+        })
+        .collect();
+    matches.sort_by_key(|item| std::cmp::Reverse(item.0));
+    matches.into_iter().take(3).map(|(_, text)| text).collect()
+}
+
+fn attach_asr_evidence(
+    cues: &mut [RawSubtitleCue],
+    whisper: &[RawSubtitleCue],
+    sherpa: &[RawSubtitleCue],
+) {
+    for cue in cues {
+        let whisper_text = overlapping_asr_texts(cue, whisper);
+        let sherpa_text = overlapping_asr_texts(cue, sherpa);
+        if !whisper_text.is_empty() || !sherpa_text.is_empty() {
+            cue.asr_evidence = Some(AsrEvidence {
+                whisper: whisper_text,
+                sherpa: sherpa_text,
+            });
+        }
+    }
+}
+
+fn build_asr_ocr_crosscheck(
+    ocr: &[RawSubtitleCue],
+    whisper: &[RawSubtitleCue],
+    sherpa: &[RawSubtitleCue],
+) -> Vec<serde_json::Value> {
+    ocr.iter()
+        .map(|cue| {
+            let best = |asr: &[RawSubtitleCue]| {
+                asr.iter()
+                    .filter_map(|candidate| {
+                        let overlap = overlap_ms(
+                            cue.start_ms,
+                            cue.end_ms,
+                            candidate.start_ms,
+                            candidate.end_ms,
+                        );
+                        (overlap > 0).then_some((overlap, candidate))
+                    })
+                    .max_by_key(|(overlap, _)| *overlap)
+                    .map(|(overlap, candidate)| {
+                        serde_json::json!({
+                            "text": candidate.raw_text,
+                            "overlap_ms": overlap,
+                            "text_overlap_ratio": text_overlap_ratio(&cue.raw_text, &candidate.raw_text),
+                        })
+                    })
+            };
+            serde_json::json!({
+                "ocr_cue_id": cue.id,
+                "start_ms": cue.start_ms,
+                "end_ms": cue.end_ms,
+                "ocr_text": cue.raw_text,
+                "whisper": best(whisper),
+                "sherpa": best(sherpa),
+            })
+        })
+        .collect()
+}
+
 async fn process_video_pipeline(
     video_path: &Path,
     output_dir: &Path,
@@ -644,78 +1179,158 @@ async fn process_video_pipeline(
     let duration_ms = probe_duration_ms(video_path)?;
     tracing::info!("Video '{}' duration: {} ms", stem, duration_ms);
 
-    let wav_path = asr_dir.join(format!("{}.16k.wav", stem));
-    if !wav_path.exists() {
-        extract_audio_16khz_mono(video_path, &wav_path)?;
-    }
     let scene_cuts = detect_scene_cuts(video_path, 0.35).unwrap_or_default();
 
     let (backend, vlm_model_name, is_cloud) = build_vlm_backend(opts, genre)?;
     let models_dir = Path::new("models");
+    let (vocals_path, _) = ensure_audio_stems(video_path, &tmp_dir, None, opts.tts_threads, false)?;
+    let denoised_vocals_path = asr_dir.join("vocals_clean.wav");
+    denoise_vocals(
+        &vocals_path,
+        &denoised_vocals_path,
+        &models_dir.join("Denoise"),
+    )?;
+    let wav_path = asr_dir.join(format!("{}.vocal-clean.16k.wav", stem));
+    if !file_is_current(&denoised_vocals_path, &wav_path) {
+        extract_audio_16khz_mono(&denoised_vocals_path, &wav_path)?;
+    }
     let whisper_model = models_dir.join("ASR").join("ggml-small.bin");
+    let sherpa_model_dir = models_dir.join("ASR");
     let ocr_model_dir = models_dir.join("OCR");
     let orchestrator = VramOrchestrator::new(false);
 
-    let asr_cache = asr_dir.join("asr_cues.json");
+    let whisper_cache = asr_dir.join("whisper_vocal_clean_cues.json");
+    let sherpa_language_key = opts
+        .sherpa_language
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("auto")
+        .chars()
+        .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '-' })
+        .collect::<String>();
+    let sherpa_cache = asr_dir.join(format!(
+        "sherpa_{sherpa_language_key}_vocal_clean_cues.json"
+    ));
     let ocr_cache = ocr_dir.join("ocr_cues.json");
     let merged_cache = tmp_dir.join("merged_cues.json");
+    let caption_report_path = ocr_dir.join("caption_filter_report.json");
 
-    let raw_cues: Vec<RawSubtitleCue> = if merged_cache.exists()
-        && !opts.force_ocr
-        && !opts.force_asr
-    {
-        let txt = std::fs::read_to_string(&merged_cache)?;
+    let ocr_cues = if ocr_cache.exists() && !opts.force_ocr {
+        let txt = std::fs::read_to_string(&ocr_cache)?;
         serde_json::from_str(&txt)?
     } else {
-        let ocr_cues = if ocr_cache.exists() && !opts.force_ocr {
-            let txt = std::fs::read_to_string(&ocr_cache)?;
-            serde_json::from_str(&txt)?
-        } else {
-            let separated = orchestrator.run_phase1(&ocr_model_dir, |_| {
-                tracing::info!(
-                    "Running native PaddleOCR ONNX ({}, sub={}fps, cap={}fps) on '{}'",
-                    ocr_model_dir.display(),
-                    opts.roi_cfg.subtitle_fps,
-                    opts.roi_cfg.caption_fps,
-                    video_path.display()
-                );
-                extract_ocr_separated(video_path, &ocr_model_dir, &opts.roi_cfg, Some(duration_ms))
-            })?;
-            std::fs::write(
-                ocr_dir.join("subtitles.zh.vtt"),
-                export_raw_vtt(&separated.subtitle_cues),
-            )?;
-            std::fs::write(
-                ocr_dir.join("captions.zh.vtt"),
-                export_raw_vtt(&separated.caption_cues),
-            )?;
-            let cues = separated.combined_sorted();
-            std::fs::write(&ocr_cache, serde_json::to_string_pretty(&cues)?)?;
-            cues
-        };
+        let separated = orchestrator.run_phase1(&ocr_model_dir, |_| {
+            tracing::info!(
+                "Running native PaddleOCR ONNX ({}, sub={}fps, cap={}fps) on '{}'",
+                ocr_model_dir.display(),
+                opts.roi_cfg.subtitle_fps,
+                opts.roi_cfg.caption_fps,
+                video_path.display()
+            );
+            extract_ocr_separated(video_path, &ocr_model_dir, &opts.roi_cfg, Some(duration_ms))
+        })?;
+        std::fs::write(
+            ocr_dir.join("subtitles.zh.vtt"),
+            export_raw_vtt(&separated.subtitle_cues),
+        )?;
+        std::fs::write(
+            ocr_dir.join("captions.zh.vtt"),
+            export_raw_vtt(&separated.caption_cues),
+        )?;
+        let cues = separated.combined_sorted();
+        std::fs::write(&ocr_cache, serde_json::to_string_pretty(&cues)?)?;
+        cues
+    };
 
-        let asr_cues = if asr_cache.exists() && !opts.force_asr {
-            let txt = std::fs::read_to_string(&asr_cache)?;
+    let whisper_cues = if whisper_cache.exists() && !opts.force_asr {
+        let txt = std::fs::read_to_string(&whisper_cache)?;
+        serde_json::from_str(&txt)?
+    } else {
+        let mut cues = orchestrator.run_phase1(models_dir, |_| {
+            tracing::info!(
+                "Running native Whisper ASR ({}) on denoised vocal '{}'",
+                whisper_model.display(),
+                wav_path.display()
+            );
+            transcribe_wav_with_whisper(&wav_path, &whisper_model, "zh")
+        })?;
+        enrich_cues_with_audio_dsp(&wav_path, &mut cues)?;
+        std::fs::write(
+            asr_dir.join("whisper.vocal-clean.zh.vtt"),
+            export_raw_vtt(&cues),
+        )?;
+        std::fs::write(&whisper_cache, serde_json::to_string_pretty(&cues)?)?;
+        cues
+    };
+
+    let sherpa_cues = if opts.sherpa_enabled {
+        if sherpa_cache.exists() && !opts.force_asr {
+            let txt = std::fs::read_to_string(&sherpa_cache)?;
             serde_json::from_str(&txt)?
         } else {
-            let mut cues = orchestrator.run_phase1(models_dir, |_| {
+            let cues = orchestrator.run_phase1(&sherpa_model_dir, |_| {
                 tracing::info!(
-                    "Running native Whisper ASR ({}) on '{}'",
-                    whisper_model.display(),
+                    "Running Sherpa SenseVoice ({}) on denoised vocal '{}'",
+                    opts.sherpa_language.as_deref().unwrap_or("auto"),
                     wav_path.display()
                 );
-                transcribe_wav_with_whisper(&wav_path, &whisper_model, "zh")
+                transcribe_wav_with_sherpa(
+                    &wav_path,
+                    &sherpa_model_dir,
+                    opts.sherpa_language.as_deref(),
+                )
             })?;
-            enrich_cues_with_audio_dsp(&wav_path, &mut cues)?;
-            std::fs::write(asr_dir.join("asr.zh.vtt"), export_raw_vtt(&cues))?;
-            std::fs::write(&asr_cache, serde_json::to_string_pretty(&cues)?)?;
+            std::fs::write(
+                asr_dir.join("sherpa.vocal-clean.vtt"),
+                export_raw_vtt(&cues),
+            )?;
+            std::fs::write(&sherpa_cache, serde_json::to_string_pretty(&cues)?)?;
             cues
-        };
-
-        let merged = merge_ocr_and_asr_cues(ocr_cues, asr_cues);
-        std::fs::write(&merged_cache, serde_json::to_string_pretty(&merged)?)?;
-        merged
+        }
+    } else {
+        Vec::new()
     };
+
+    let asr_evidence_cues: Vec<RawSubtitleCue> = whisper_cues
+        .iter()
+        .chain(sherpa_cues.iter())
+        .cloned()
+        .collect();
+    let crosscheck = build_asr_ocr_crosscheck(&ocr_cues, &whisper_cues, &sherpa_cues);
+    std::fs::write(
+        asr_dir.join("asr_ocr_crosscheck.json"),
+        serde_json::to_string_pretty(&crosscheck)?,
+    )?;
+
+    let (filtered_ocr_cues, filter_report) = classify_recurrent_ocr_cues(
+        backend.as_ref(),
+        video_path,
+        &ocr_cues,
+        &asr_evidence_cues,
+        &caption_report_path,
+        opts.caption_filter,
+        opts.force_vlm,
+    )
+    .await?;
+    let mut filtered_ocr_cues = filtered_ocr_cues;
+    attach_asr_evidence(&mut filtered_ocr_cues, &whisper_cues, &sherpa_cues);
+    std::fs::write(
+        ocr_dir.join("captions.filtered.zh.vtt"),
+        export_raw_vtt(&filtered_ocr_cues),
+    )?;
+    std::fs::write(
+        &caption_report_path,
+        serde_json::to_string_pretty(&filter_report)?,
+    )?;
+    tracing::info!(
+        "Caption filter reviewed {} recurring candidate(s), suppressed {} OCR cue(s)",
+        filter_report.candidates.len(),
+        filter_report.removed_cue_ids.len()
+    );
+
+    let raw_cues = merge_ocr_and_asr_cues(filtered_ocr_cues, whisper_cues);
+    std::fs::write(&merged_cache, serde_json::to_string_pretty(&raw_cues)?)?;
     tracing::info!("Loaded {} merged OCR+ASR cues", raw_cues.len());
 
     let max_cues = if is_cloud { 16 } else { 8 };
@@ -732,8 +1347,15 @@ async fn process_video_pipeline(
 
     for scene in &scenes {
         let ckpt_path = vlm_dir.join(format!("scene_{:03}.json", scene.scene_index));
+        let signature_path = vlm_dir.join(format!("scene_{:03}.signature", scene.scene_index));
+        let signature_bytes = serde_json::to_vec(&(&scene.cues, backend.name(), &vlm_model_name))?;
+        let mut signature_hasher = DefaultHasher::new();
+        signature_bytes.hash(&mut signature_hasher);
+        let scene_signature = signature_hasher.finish().to_string();
         if ckpt_path.exists()
             && !opts.force_vlm
+            && std::fs::read_to_string(&signature_path)
+                .is_ok_and(|cached| cached == scene_signature)
             && let Ok(txt) = std::fs::read_to_string(&ckpt_path)
             && let Ok(cached) = serde_json::from_str::<Vec<FinalSubtitleCue>>(&txt)
             && cached.len() == scene.cues.len()
@@ -757,6 +1379,7 @@ async fn process_video_pipeline(
         );
         let translated = translate_scene_with_qa(backend.as_ref(), scene, genre, graph, 2).await?;
         std::fs::write(&ckpt_path, serde_json::to_string_pretty(&translated)?)?;
+        std::fs::write(&signature_path, scene_signature)?;
         all_final.extend(translated);
     }
 
@@ -1086,5 +1709,44 @@ async fn serve_embedded_ui(uri: Uri) -> Response {
             Some(index) => ([(header::CONTENT_TYPE, "text/html")], index.data).into_response(),
             None => (StatusCode::NOT_FOUND, "Missing embedded UI assets").into_response(),
         },
+    }
+}
+
+#[cfg(test)]
+mod asr_evidence_tests {
+    use super::*;
+    use core_types::SpeechMode;
+
+    fn cue(id: usize, start_ms: u64, text: &str) -> RawSubtitleCue {
+        RawSubtitleCue {
+            id,
+            start_ms,
+            end_ms: start_ms + 500,
+            raw_text: text.to_string(),
+            asr_evidence: None,
+            vtt_settings: Some("line:90%".to_string()),
+            active_face_id: None,
+            is_monologue: false,
+            is_crowd_chorus: false,
+            speech_mode: SpeechMode::DirectDialogue,
+            reverb_score: 0.0,
+        }
+    }
+
+    #[test]
+    fn asr_adds_separate_evidence_without_rewriting_or_merging_ocr_cues() {
+        let mut ocr = vec![cue(1, 1_000, "嗯"), cue(2, 2_000, "好")];
+        let whisper = vec![cue(1, 1_050, "嗯")];
+        let sherpa = vec![cue(1, 1_100, "嗯")];
+
+        attach_asr_evidence(&mut ocr, &whisper, &sherpa);
+
+        assert_eq!(ocr.len(), 2);
+        assert_eq!(ocr[0].raw_text, "嗯");
+        assert_eq!(ocr[1].raw_text, "好");
+        let evidence = ocr[0].asr_evidence.as_ref().unwrap();
+        assert_eq!(evidence.whisper, vec!["嗯"]);
+        assert_eq!(evidence.sherpa, vec!["嗯"]);
+        assert!(ocr[1].asr_evidence.is_none());
     }
 }

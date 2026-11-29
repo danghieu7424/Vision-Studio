@@ -171,6 +171,7 @@ impl CaptionTracker {
                 start_ms: run.start_ms,
                 end_ms,
                 raw_text: cards.join("\n"),
+                asr_evidence: None,
                 vtt_settings: Some("line:20%".to_string()),
                 active_face_id: None,
                 is_monologue: false,

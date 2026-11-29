@@ -46,6 +46,44 @@ pub fn resolve_mdx_model(explicit: Option<&Path>) -> Result<PathBuf> {
     bail!("Không tìm thấy model MDX-Net. Đặt Kim_Vocal_2.onnx vào models/Demux/ hoặc truyền model")
 }
 
+/// Ensure the reusable original-vocal and background stems exist for ASR and dubbing.
+pub fn ensure_audio_stems(
+    video: &Path,
+    tmp_dir: &Path,
+    model: Option<&Path>,
+    threads: usize,
+    force_stems: bool,
+) -> Result<(PathBuf, PathBuf)> {
+    let audio_dir = tmp_dir.join("Audio");
+    std::fs::create_dir_all(&audio_dir)?;
+
+    let audio_ori = tmp_dir.join("ori").join("audio_ori.wav");
+    if !audio_ori.exists() {
+        let work_dir = tmp_dir.parent().unwrap_or_else(|| Path::new("."));
+        demux_video(video, work_dir, 1, true)?;
+    }
+
+    let audio_44k = audio_dir.join("audio_44k.wav");
+    if !audio_44k.exists() {
+        ensure_44k_stereo_wav(&audio_ori, &audio_44k)?;
+    }
+
+    let vocals_path = audio_dir.join("vocals.wav");
+    let background_path = audio_dir.join("background.wav");
+    if !force_stems && vocals_path.exists() && background_path.exists() {
+        tracing::info!("[Demux] Dùng lại stem đã cache: {}", audio_dir.display());
+        return Ok((vocals_path, background_path));
+    }
+
+    let model_path = resolve_mdx_model(model)?;
+    let source = read_wav_stereo(&audio_44k)?;
+    let stems = separate_stems(&source, &model_path, Default::default(), threads)?;
+    write_wav_f32(&vocals_path, &stems.vocals)?;
+    write_wav_f32(&background_path, &stems.background)?;
+    tracing::info!("[Demux] Đã lưu stem: {}", audio_dir.display());
+    Ok((vocals_path, background_path))
+}
+
 /// Build the 3-stream dub mix (`dub + vocals × 0.15 + background × 1.2`, ducking + limiter).
 ///
 /// `tmp_dir` is the `<input_dir>/.tmp_<stem>` work directory, `freezes` the TTS freeze points
@@ -68,38 +106,11 @@ pub fn build_dub_mix(
 ) -> Result<DubMixOutput> {
     let audio_dir = tmp_dir.join("Audio");
     std::fs::create_dir_all(&audio_dir)?;
-
-    // 1. Split audio out of the source video (cached in `ori/`).
-    let mut audio_ori = tmp_dir.join("ori").join("audio_ori.wav");
-    if !audio_ori.exists() {
-        let work_dir = tmp_dir.parent().unwrap_or_else(|| Path::new("."));
-        audio_ori = demux_video(video, work_dir, 1, true)?.audio_ori;
-    }
-
-    // 2. Normalize to 44.1 kHz stereo for MDX-Net.
-    let audio_44k = audio_dir.join("audio_44k.wav");
-    if !audio_44k.exists() {
-        ensure_44k_stereo_wav(&audio_ori, &audio_44k)?;
-    }
-
-    // 3. UVR 2-stem separation, cached in `Audio/`.
-    let vocals_path = audio_dir.join("vocals.wav");
-    let background_path = audio_dir.join("background.wav");
-    let (vocals, background) = if !force_stems && vocals_path.exists() && background_path.exists() {
-        tracing::info!("[Mix] Dùng lại stem đã cache: {}", audio_dir.display());
-        (
-            read_wav_stereo(&vocals_path)?,
-            read_wav_stereo(&background_path)?,
-        )
-    } else {
-        let model_path = resolve_mdx_model(model)?;
-        let source = read_wav_stereo(&audio_44k)?;
-        let stems = separate_stems(&source, &model_path, Default::default(), threads)?;
-        write_wav_f32(&vocals_path, &stems.vocals)?;
-        write_wav_f32(&background_path, &stems.background)?;
-        tracing::info!("[Mix] Đã lưu stem: {}", audio_dir.display());
-        (stems.vocals, stems.background)
-    };
+    // 1-3. Split, normalize, and cache the original vocal/background stems.
+    let (vocals_path, background_path) =
+        ensure_audio_stems(video, tmp_dir, model, threads, force_stems)?;
+    let vocals = read_wav_stereo(&vocals_path)?;
+    let background = read_wav_stereo(&background_path)?;
 
     // 4. Decode the dub (already padded to the frozen timeline by core-tts).
     let dub = match align_aac {

@@ -157,6 +157,7 @@ impl SubtitleTracker {
                 start_ms,
                 end_ms,
                 raw_text: voted,
+                asr_evidence: None,
                 vtt_settings: Some("line:90%".to_string()),
                 active_face_id: None,
                 is_monologue: false,

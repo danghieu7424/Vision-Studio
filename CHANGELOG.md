@@ -5,6 +5,12 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 ## [Unreleased]
 
 ### Thêm
+- Bổ sung Sherpa SenseVoice độc lập cho luồng ASR, chạy trên vocals đã khử nhiễu; loại thẻ ngôn ngữ/cảm xúc và lưu chứng cứ riêng để đối chiếu OCR/Whisper mà không gộp hoặc sửa cue hiện có.
+- Thêm lọc OCR watermark/credit lặp theo thời gian, vị trí và ngữ cảnh khung hình; chỉ xóa chính xác dòng được phân loại overlay với độ tin cậy cao, giữ nguyên cue/lời thoại còn lại và xuất báo cáo kiểm tra.
+
+### Thay đổi
+- Nâng phiên bản workspace lên `0.7.0`; mở rộng vùng OCR caption đến ranh giới vùng subtitle để không bỏ sót overlay di chuyển.
+
 - Thêm hồ sơ thể loại `urban_supernatural` cho phim đô thị linh dị/huyền nghi, với quy tắc xưng hô hiện đại và glossary thuật ngữ siêu nhiên.
 
 ### Sửa

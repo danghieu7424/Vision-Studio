@@ -20,9 +20,21 @@ genre = "urban_supernatural"
 # Vùng quét phụ đề thoại đáy màn hình: y_min,y_max,x_min,x_max (tỷ lệ 0.0 -> 1.0)
 subtitle_roi = "0.78,1.00,0.00,1.00"
 # Vùng quét caption thẻ tên/địa danh: y_min,y_max,x_min,x_max
-caption_roi = "0.05,0.72,0.00,1.00"
+caption_roi = "0.05,0.78,0.00,1.00"
 subtitle_fps = 10
 caption_fps = 5
+# Suppress recurring watermark/credit candidates only when the VLM classifies them confidently.
+caption_filter_enabled = true
+caption_repeat_min_occurrences = 2
+caption_repeat_min_separation_seconds = 8
+caption_long_dwell_seconds = 20
+caption_filter_confidence = 0.90
+
+[asr]
+# Dùng Sherpa SenseVoice làm ASR đối chiếu độc lập; không gộp cue Sherpa vào phụ đề.
+sherpa_enabled = true
+# Để trống để SenseVoice tự nhận diện; có thể đặt "en" nếu audio là tiếng Anh.
+sherpa_language = ""
 
 [vlm]
 # Backend: "auto" (ưu tiên Gemini nếu có key trong .key.env/.env), "gemini", "openai", "ollama", "fallback"

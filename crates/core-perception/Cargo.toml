@@ -10,6 +10,9 @@ core-qa.workspace = true
 anyhow.workspace = true
 hound.workspace = true
 tracing.workspace = true
+serde.workspace = true
+reqwest = { workspace = true, features = ["blocking"] }
+sherpa-onnx.workspace = true
 whisper-rs.workspace = true
 pure-onnx-ocr.workspace = true
 image.workspace = true

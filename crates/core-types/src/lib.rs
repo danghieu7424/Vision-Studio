@@ -51,6 +51,9 @@ pub struct RawSubtitleCue {
     pub end_ms: u64,
     /// Raw text from OCR or ASR.
     pub raw_text: String,
+    /// Optional independent ASR transcripts overlapping an OCR cue; never replaces its text.
+    #[serde(default)]
+    pub asr_evidence: Option<AsrEvidence>,
     /// Optional WebVTT cue settings (e.g. `position:50% line:20% align:center`).
     #[serde(default)]
     pub vtt_settings: Option<String>,
@@ -69,6 +72,15 @@ pub struct RawSubtitleCue {
     /// Measured DSP reverb score (`0.0..=1.0`).
     #[serde(default)]
     pub reverb_score: f32,
+}
+
+/// Speech-recognition evidence kept separate from the cue's OCR text and timing.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AsrEvidence {
+    #[serde(default)]
+    pub whisper: Vec<String>,
+    #[serde(default)]
+    pub sherpa: Vec<String>,
 }
 
 /// A scene chunk (typically 1–3 minutes) grouping contiguous cues and keyframes.

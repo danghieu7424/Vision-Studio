@@ -69,7 +69,7 @@ impl Default for OcrRoiConfig {
             },
             caption_roi: NormalizedRoi {
                 y_min: 0.05,
-                y_max: 0.72,
+                y_max: 0.78,
                 x_min: 0.00,
                 x_max: 1.00,
             },

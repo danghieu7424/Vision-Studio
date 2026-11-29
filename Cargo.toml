@@ -14,7 +14,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 
@@ -38,6 +38,7 @@ hound = "3.5"
 rustfft = "6.4"
 proptest = "1.6"
 whisper-rs = "0.16"
+sherpa-onnx = { version = "=1.13.8", default-features = false, features = ["shared"] }
 base64 = "0.22"
 pure-onnx-ocr = "0.3.2"
 image = "0.25"

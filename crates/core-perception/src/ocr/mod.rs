@@ -1,5 +1,6 @@
 //! Modular Native PaddleOCR ONNX (`subtitles` 10fps + `captions` 5fps) + Whisper ASR merger.
 
+pub mod caption_filter;
 pub mod captions;
 pub mod shared;
 pub mod subtitles;
@@ -215,6 +216,7 @@ mod tests {
                 start_ms: 450,
                 end_ms: 1500,
                 raw_text: "来了".into(),
+                asr_evidence: None,
                 vtt_settings: Some("line:90%".into()),
                 active_face_id: None,
                 is_monologue: false,
@@ -227,6 +229,7 @@ mod tests {
                 start_ms: 7600,
                 end_ms: 8700,
                 raw_text: "〈神明境强者〉".into(),
+                asr_evidence: None,
                 vtt_settings: Some("line:20%".into()),
                 active_face_id: None,
                 is_monologue: false,
@@ -240,6 +243,7 @@ mod tests {
             start_ms: 400,
             end_ms: 1600,
             raw_text: "来了".into(),
+            asr_evidence: None,
             vtt_settings: Some("line:90%".into()),
             active_face_id: None,
             is_monologue: true,
