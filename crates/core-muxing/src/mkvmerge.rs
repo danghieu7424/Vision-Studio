@@ -19,9 +19,9 @@ pub fn resolve_mkvmerge(custom_path: Option<&Path>) -> PathBuf {
     PathBuf::from("mkvmerge")
 }
 
-/// Mux video (+ original zho audio), Vietnamese dubbed AAC (`Thuyết minh`, default),
-/// Vietnamese VTT (`Phụ đề Tiếng Việt`, default), and Chinese VTT (`Phụ đề Tiếng Trung`)
-/// into a single `.mkv` file via `mkvmerge.exe`.
+/// Mux video (+ original zho audio unless `keep_original_audio` is false), Vietnamese dubbed
+/// AAC (`Thuyết minh`, the only default audio track), Vietnamese VTT (`Phụ đề Tiếng Việt`,
+/// default), and Chinese VTT (`Phụ đề Tiếng Trung`) into a single `.mkv` file via `mkvmerge.exe`.
 pub fn mux_to_mkv(
     mkvmerge_bin: &Path,
     output_mkv: &Path,
@@ -29,16 +29,29 @@ pub fn mux_to_mkv(
     dubbed_aac: Option<&Path>,
     vi_vtt: &Path,
     zh_vtt: Option<&Path>,
+    keep_original_audio: bool,
 ) -> Result<()> {
     if let Some(parent) = output_mkv.parent() {
         std::fs::create_dir_all(parent)?;
     }
 
     let mut cmd = Command::new(mkvmerge_bin);
-    cmd.arg("-o")
-        .arg(output_mkv)
-        .args(["--language", "1:zho", "--track-name", "1:Âm thanh gốc"])
-        .arg(video_input);
+    cmd.arg("-o").arg(output_mkv);
+    if keep_original_audio {
+        // Original voice stays available but is never the default track.
+        cmd.args([
+            "--language",
+            "1:zho",
+            "--track-name",
+            "1:Âm thanh gốc",
+            "--default-track-flag",
+            "1:no",
+        ]);
+    } else {
+        tracing::info!("[MUX] Bỏ track âm thanh gốc khỏi .mkv (original_vocal_volume = 0)");
+        cmd.arg("--no-audio");
+    }
+    cmd.arg(video_input);
 
     if let Some(aac) = dubbed_aac
         && aac.exists()

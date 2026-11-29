@@ -13,7 +13,7 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 ### Thay đổi
 - Thêm `rustfft = "6.4"` và crate `core-demux` vào `Cargo.toml` workspace; nâng phiên bản workspace lên `0.6.0`.
 - Thêm `core-demux::pipeline::build_dub_mix` (dùng lại `ori/` + stem cache trong `.tmp_<base_name>/Audio/`) và nối vào `vision-sub-studio --cli`: track `Thuyết minh` trong `.mkv` giờ là **bản mix 3 luồng stereo 48 kHz** (`Audio/mix.aac`, limiter + ducking) thay vì `align.aac` đơn kênh khô; `force_tts`/`force_mux` buộc mix lại.
-- Thêm mục `[mix]` trong `config.toml` (`dub_volume`, `original_vocal_volume`, `background_volume`, `ducking`, `duck_volume`) để chỉnh âm lượng bản mix không cần biên dịch lại; `mix.aac` chỉ được tái sử dụng khi `Audio/mix_stats.json` khớp cấu hình hiện tại.
+- Thêm mục `[mix]` trong `config.toml` (`dub_volume`, `original_vocal_volume`, `background_volume`, `ducking`, `duck_volume`) để chỉnh âm lượng bản mix không cần biên dịch lại; `mix.aac` chỉ được tái sử dụng khi `Audio/mix_stats.json` khớp cấu hình hiện tại. Track `Âm thanh gốc` không còn là default track (chỉ `Thuyết minh` là default) và tự động không được đóng gói vào `.mkv` khi `original_vocal_volume = 0`, để player không phát giọng gốc song song.
 
 ## [0.5.0] — 2026-11-29
 

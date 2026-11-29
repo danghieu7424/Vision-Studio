@@ -812,8 +812,10 @@ async fn process_video_pipeline(
 
     if opts.mux_enabled {
         let output_mkv = output_dir.join(format!("{}.mkv", stem));
-        if !output_mkv.exists() || opts.force_mux {
-            let mux_tmp_dir = tmp_dir.join("Muxing");
+        let mux_tmp_dir = tmp_dir.join("Muxing");
+        // Chỉ tái dùng .mkv cũ khi nó được mux với đúng cấu hình [mix] hiện tại.
+        let mux_stamp = mux_tmp_dir.join("mux_stamp.json");
+        if !output_mkv.exists() || opts.force_mux || !mix_cache_matches(&mux_stamp, &opts.mix) {
             let stretched_video =
                 stretch_video_if_needed(video_path, &freezes, &mux_tmp_dir, stem)?;
             let dubbed_track = build_dub_track(
@@ -824,6 +826,8 @@ async fn process_video_pipeline(
                 opts,
             )?;
             let mkvmerge_bin = resolve_mkvmerge(opts.mkvmerge_path.as_deref());
+            // Người dùng đã tắt hẳn giọng gốc trong mix -> không đóng gói track "Âm thanh gốc" nữa.
+            let keep_original_audio = opts.mix.original_vocal_volume > 0.0;
             mux_to_mkv(
                 &mkvmerge_bin,
                 &output_mkv,
@@ -831,7 +835,9 @@ async fn process_video_pipeline(
                 dubbed_track.as_deref(),
                 &tmp_vi_vtt,
                 Some(&tmp_zh_vtt),
+                keep_original_audio,
             )?;
+            write_mix_stamp(&mux_stamp, &opts.mix)?;
         } else {
             tracing::info!("[CACHE HIT] Output MKV exists: {}", output_mkv.display());
         }
@@ -889,6 +895,20 @@ fn build_dub_track(
         false,
     )?;
     Ok(Some(out.mix_aac))
+}
+
+/// Remember the `[mix]` settings a `.mkv` was muxed with, so later runs can tell when the
+/// cached output no longer matches `config.toml`.
+fn write_mix_stamp(path: &Path, mix: &MixConfig) -> anyhow::Result<()> {
+    let stamp = serde_json::json!({
+        "dub_volume": mix.dub_volume,
+        "original_vocal_volume": mix.original_vocal_volume,
+        "background_volume": mix.background_volume,
+        "ducking": mix.ducking,
+        "duck_volume": mix.duck_volume,
+    });
+    std::fs::write(path, serde_json::to_string_pretty(&stamp)?)?;
+    Ok(())
 }
 
 /// True when the cached mix was rendered with the same `[mix]` settings as the current run.
