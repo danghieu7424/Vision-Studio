@@ -12,6 +12,7 @@
 | `crates/core-ontology` | Đồ thị quan hệ có hướng (`petgraph`), nạp `genres/*.toml`, `SeriesStateStack` (hồi ức), `ScenePresenceStack` |
 | `crates/core-vlm` | `VramOrchestrator` (RAII giải phóng VRAM tuần tự), `OllamaVlmBackend`, `GlossaryFallbackBackend`, vòng lặp QA-retry |
 | `crates/core-qa` | `PronounLinter` chống đảo vai xưng hô, tính CPS, ngắt 2 dòng, xuất `.vi.vtt` & `.vi.srt` |
+| `crates/core-demux` | Demux FFmpeg (`ori/audio_ori.wav`, `ori/video_ori.mp4`, frames), tách 2 stem UVR MDX-Net (`ort` + `rustfft`), mix 3 luồng + soft limiter + ducking + nối nền qua freeze-frame |
 | `crates/desktop-app` | Binary `vision-sub-studio` (Axum Web-UI + `rust-embed` + chế độ `--cli`) |
 | `frontend/` | Giao diện Web Hybrid FSD + Atomic Design + SCSS Glassmorphism (`esbuild` + `sass`) |
 | `genres/` | Gói cấu hình thể loại động `.toml` |
@@ -22,6 +23,7 @@
 - `ffmpeg` và `ffprobe` trong `PATH`
 - Node.js + npm (để biên dịch `frontend/dist`)
 - Tùy chọn: `reference/OCR/ocr-cli/ocr-cli.exe` (OCR hardsub) và Ollama (`qwen2.5vl:3b`) cho suy luận VLM cục bộ
+- Tùy chọn: `models/Demux/Kim_Vocal_2.onnx` (hoặc trỏ `--model`) cho bước tách stem; fallback `reference/models/Kim_Vocal_2.onnx`
 
 ## Lệnh kiểm tra & chạy
 
@@ -34,6 +36,9 @@ cargo fmt --all -- --check
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo audit
+
+# Bước Demux + tách stem + mix nghe thử -> output/<stem>.demux.mp4
+cargo run -p core-demux --release --bin demux -- --input input/S02E001.mp4 --output output
 
 # Chạy CLI test trên thư mục input -> output
 cargo run --package desktop-app -- --cli --input input/S02E001.mp4 --output output --genre xianxia_tutien

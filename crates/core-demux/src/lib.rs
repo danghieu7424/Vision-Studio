@@ -1,0 +1,12 @@
+//! Pipeline step 2 (Demux): FFmpeg split into `ori/` + 2-stem UVR-MDX separation
+//! (`vocals` / `background`) and the 3-stream dubbing mix (dub + original vocals + background).
+
+pub mod demux;
+pub mod mdx;
+pub mod mix;
+
+pub use demux::{DemuxOutput, demux_video};
+pub use mdx::{MdxParams, Stems, separate_stems};
+pub use mix::{
+    MixConfig, MixStats, Stereo, decode_to_stereo, read_wav_stereo, render_mix, write_wav_f32,
+};

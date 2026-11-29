@@ -1,0 +1,17 @@
+[package]
+name = "core-demux"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+core-tts.workspace = true
+core-muxing.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+ort.workspace = true
+hound.workspace = true
+rustfft = "6.4"

@@ -2,6 +2,17 @@
 
 Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **VisionSub Studio** theo chuẩn [Keep a Changelog 1.1.0](https://keepachangelog.com/vi/1.1.0/).
 
+## [0.6.0] — 2026-11-29
+
+### Thêm
+- Thêm crate [core-demux](file:///c:/DATA/vision-sub-studio/crates/core-demux/src/lib.rs) cho **Bước 2 (Demux)**: `demux_video` tách video bằng FFmpeg thành `.tmp_<base_name>/ori/{audio_ori.wav, video_ori.mp4}` (kèm `frames/` tuỳ chọn), đúng layout tham chiếu trong `reference/Demux`.
+- Thêm `core-demux::mdx::separate_stems` chạy **UVR MDX-Net (`Kim_Vocal_2.onnx`)** hoàn toàn in-process bằng `ort` + `rustfft`: STFT 7680/hop 1024, 3072 bin, chunk 256 frame, cửa sổ Hann đối xứng, `compensate = 1.009`, `background = mix − vocals × compensate`; xuất `Audio/{vocals.wav, background.wav}` để cache và mix lại nhanh.
+- Thêm `core-demux::mix::render_mix` trộn 3 luồng `dub × 1.1 + giọng gốc × 0.15 + nhạc nền × 1.2` với **soft limiter `tanh`** (knee 0.9), **auto-ducking** nhạc nền (`0.85` khi có thoại, attack 20 ms / release 350 ms), **nối nền qua freeze-frame** bằng vòng lặp crossfade 500 ms (60 ms mỗi mép) và hạ giọng gốc về 0 trong đoạn freeze.
+- Thêm binary `demux` (`cargo run -p core-demux --release --bin demux`) xuất `output/<stem>.demux.mp4` (video freeze-frame + mix AAC 48 kHz) cùng `Audio/mix_stats.json` (peak trước/sau limiter, số mẫu vượt 0 dBFS, RMS từng luồng, tỉ lệ ducking).
+
+### Thay đổi
+- Thêm `rustfft = "6.4"` và crate `core-demux` vào `Cargo.toml` workspace; nâng phiên bản workspace lên `0.6.0`.
+
 ## [0.5.0] — 2026-11-29
 
 ### Thêm

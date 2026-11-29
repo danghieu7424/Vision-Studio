@@ -9,11 +9,12 @@ members = [
     "crates/core-qa",
     "crates/core-tts",
     "crates/core-muxing",
+    "crates/core-demux",
     "crates/desktop-app",
 ]
 
 [workspace.package]
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 
@@ -34,6 +35,7 @@ open = "5.3"
 regex = "1.11"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 hound = "3.5"
+rustfft = "6.4"
 proptest = "1.6"
 whisper-rs = "0.16"
 base64 = "0.22"
@@ -56,6 +58,7 @@ core-vlm = { path = "crates/core-vlm" }
 core-qa = { path = "crates/core-qa" }
 core-tts = { path = "crates/core-tts" }
 core-muxing = { path = "crates/core-muxing" }
+core-demux = { path = "crates/core-demux" }
 
 [profile.release]
 opt-level = 3
