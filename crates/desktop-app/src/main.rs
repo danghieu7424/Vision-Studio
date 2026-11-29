@@ -136,6 +136,7 @@ struct AppConfig {
     vlm: VlmSectionConfig,
     tts: TtsSectionConfig,
     muxing: MuxingSectionConfig,
+    mix: MixSectionConfig,
     stages: StagesSectionConfig,
 }
 
@@ -201,6 +202,42 @@ impl Default for MuxingSectionConfig {
     }
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(default)]
+struct MixSectionConfig {
+    dub_volume: f32,
+    original_vocal_volume: f32,
+    background_volume: f32,
+    ducking: bool,
+    duck_volume: f32,
+}
+
+impl Default for MixSectionConfig {
+    fn default() -> Self {
+        let mix = MixConfig::default();
+        Self {
+            dub_volume: mix.dub_volume,
+            original_vocal_volume: mix.original_vocal_volume,
+            background_volume: mix.background_volume,
+            ducking: mix.ducking,
+            duck_volume: mix.duck_volume,
+        }
+    }
+}
+
+impl MixSectionConfig {
+    fn to_mix_config(&self) -> MixConfig {
+        MixConfig {
+            dub_volume: self.dub_volume,
+            original_vocal_volume: self.original_vocal_volume,
+            background_volume: self.background_volume,
+            ducking: self.ducking,
+            duck_volume: self.duck_volume,
+            ..MixConfig::default()
+        }
+    }
+}
+
 #[derive(Debug, Deserialize, Default)]
 #[serde(default)]
 struct StagesSectionConfig {
@@ -224,6 +261,7 @@ struct PipelineOptions {
     mux_enabled: bool,
     mkvmerge_path: Option<PathBuf>,
     only_mkv_in_output: bool,
+    mix: MixConfig,
     force_ocr: bool,
     force_asr: bool,
     force_vlm: bool,
@@ -245,6 +283,7 @@ impl Default for PipelineOptions {
             mux_enabled: true,
             mkvmerge_path: None,
             only_mkv_in_output: true,
+            mix: MixConfig::default(),
             force_ocr: false,
             force_asr: false,
             force_vlm: false,
@@ -374,6 +413,7 @@ async fn run_cli_mode(args: &[String]) -> anyhow::Result<()> {
         mux_enabled: cfg.muxing.enabled,
         mkvmerge_path: cfg.muxing.mkvmerge_path.as_deref().map(PathBuf::from),
         only_mkv_in_output: cfg.muxing.only_mkv_in_output,
+        mix: cfg.mix.to_mix_config(),
         force_ocr: cfg.stages.force_ocr,
         force_asr: cfg.stages.force_asr,
         force_vlm: cfg.stages.force_vlm,
@@ -819,13 +859,25 @@ fn build_dub_track(
         return Ok(None);
     };
 
-    let cached = tmp_dir.join("Audio").join("mix.aac");
-    if cached.exists() && !opts.force_mux && !opts.force_tts {
+    let audio_dir = tmp_dir.join("Audio");
+    let cached = audio_dir.join("mix.aac");
+    if cached.exists()
+        && !opts.force_mux
+        && !opts.force_tts
+        && mix_cache_matches(&audio_dir.join("mix_stats.json"), &opts.mix)
+    {
         tracing::info!("[MIX] Dùng lại mix 3 luồng: {}", cached.display());
         return Ok(Some(cached));
     }
 
-    tracing::info!("[MIX] Phối 3 luồng: thuyết minh + giọng gốc + nhạc nền");
+    tracing::info!(
+        "[MIX] Phối 3 luồng (dub {:.2} | gốc {:.2} | nền {:.2} | ducking {} @ {:.2})",
+        opts.mix.dub_volume,
+        opts.mix.original_vocal_volume,
+        opts.mix.background_volume,
+        opts.mix.ducking,
+        opts.mix.duck_volume
+    );
     let out = build_dub_mix(
         video_path,
         tmp_dir,
@@ -833,10 +885,31 @@ fn build_dub_track(
         freezes,
         None,
         opts.tts_threads,
-        &MixConfig::default(),
+        &opts.mix,
         false,
     )?;
     Ok(Some(out.mix_aac))
+}
+
+/// True when the cached mix was rendered with the same `[mix]` settings as the current run.
+fn mix_cache_matches(stats_path: &Path, mix: &MixConfig) -> bool {
+    let Ok(text) = std::fs::read_to_string(stats_path) else {
+        return false;
+    };
+    let Ok(stats) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return false;
+    };
+    let close = |key: &str, want: f32| {
+        stats
+            .get(key)
+            .and_then(|value| value.as_f64())
+            .is_some_and(|got| (got as f32 - want).abs() < 1e-4)
+    };
+    close("dub_volume", mix.dub_volume)
+        && close("original_vocal_volume", mix.original_vocal_volume)
+        && close("background_volume", mix.background_volume)
+        && close("duck_volume", mix.duck_volume)
+        && stats.get("ducking").and_then(|value| value.as_bool()) == Some(mix.ducking)
 }
 
 async fn health_check(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {

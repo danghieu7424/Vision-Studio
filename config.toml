@@ -45,6 +45,17 @@ mkvmerge_path = "C:\\Program Files\\MKVToolNix\\mkvmerge.exe"
 # Nếu true: trong thư mục output chỉ giữ duy nhất file .mkv; nếu false: xuất kèm .vi.vtt ra output/
 only_mkv_in_output = true
 
+[mix]
+# Âm lượng bản mix 3 luồng (track "Thuyết minh" trong .mkv)
+dub_volume = 1.2
+# Giọng gốc giữ lại để phòng thu vẫn tự nhiên
+original_vocal_volume = 0.15
+# Nhạc nền + tiếng động gốc
+background_volume = 1.0
+# Tự động hạ nhạc nền khi có thoại (sidechain-style ducking)
+ducking = true
+duck_volume = 0.85
+
 [stages]
 # Đặt true nếu muốn chạy lại bước đó (bỏ qua cache trong .tmp_<tên_video>/)
 force_ocr = false
