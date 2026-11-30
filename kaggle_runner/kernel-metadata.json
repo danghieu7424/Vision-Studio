@@ -1,0 +1,11 @@
+{
+  "id": "danghieu74/vision-sub-studio-phase-b-infer",
+  "title": "vision-sub-studio Phase B inference smoke test",
+  "code_file": "kernel.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_internet": true,
+  "dataset_sources": ["danghieu74/vision-sub-studio-multimodal"]
+}

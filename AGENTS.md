@@ -7,3 +7,11 @@ This repository uses milestone-based delivery. At every completed milestone:
 3. Run `git add` and `git commit` for the source and documentation changes belonging to that milestone.
 
 Training runs must not be started without an explicit request. A failed evaluator does not erase a completed checkpoint; save artifacts before evaluation whenever possible.
+
+## Kaggle operation
+
+- Keep Kaggle credentials only at `%USERPROFILE%\\.kaggle\\kaggle.json`; never commit or print the token.
+- Upload private datasets with the metadata in `kaggle_runner/` and verify the dataset file listing before pushing a kernel.
+- Kaggle kernels must set `CUDA_VISIBLE_DEVICES=0`, install the pinned media/QLoRA dependencies, map `/kaggle/input/<dataset>` explicitly, and write logs/artifacts to `/kaggle/working/`.
+- A smoke inference kernel may be pushed before training. Do not create a training trigger or start a training kernel without explicit approval.
+- When polling Kaggle, use the notebook URL slug and stop after the agreed timeout; report `QUEUED`, `RUNNING`, `COMPLETE`, or `ERROR` exactly as returned by the CLI.

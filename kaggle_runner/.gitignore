@@ -1,0 +1,2 @@
+upload_dataset/*
+!upload_dataset/dataset-metadata.json

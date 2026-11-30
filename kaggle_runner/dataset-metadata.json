@@ -1,0 +1,9 @@
+{
+  "title": "vision-sub-studio multimodal 67 chunks",
+  "id": "danghieu74/vision-sub-studio-multimodal",
+  "private": true,
+  "isPrivate": true,
+  "licenses": [{"name": "CC0-1.0"}],
+  "description": "Private multimodal subtitle chunks: 24 train, 22 validation, 21 test, with the Phase B adapter.",
+  "keywords": ["video", "audio", "subtitle"]
+}
