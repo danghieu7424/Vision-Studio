@@ -10,4 +10,5 @@ graphify-out/
 node_modules/
 __pycache__/
 kaggle_runner/metadata_check*/
+kaggle_runner/upload_v03_adapter/
 *.env

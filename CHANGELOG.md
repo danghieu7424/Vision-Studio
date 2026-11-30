@@ -5,6 +5,7 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 ## [Unreleased]
 
 ### Added
+- Published the lightweight private Kaggle dataset `danghieu74/vision-sub-studio-v03-adapter` containing the v0.3 adapter, tokenizer/processor files, and blind EP06 inference runner without re-uploading media.
 - Imported the v0.3 EP01-EP05 adapter artifact (`20261130-162125`) and added blind sequential EP06 inference tooling for Kaggle GPU. The runner ignores test `prev_state`, carries only generated `SPK` records between chunks, validates schema, and writes `EP06_blind_predictions.jsonl` plus `EP06_pred.vtt`.
 - Reworked v0.3 dataset preparation to assign episode-local `S01`, `S02`, ... IDs by first speaker appearance, carry previous-chunk speaker state, and reserve chronological EP06 data for blind testing.
 - Versioned the private Kaggle v0.3 dataset with 121 media-backed chunks: 82 train / 21 validation from EP01-EP05 and 18 chronological blind-test chunks from EP06.
