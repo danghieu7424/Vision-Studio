@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Build aligned video/audio chunks with speaker labels from Chinese VTT cues.
+"""Build aligned video/audio chunks with episode-local speaker identities.
 
-The VTT files use WebVTT voice tags such as ``<v 秦越>...``. These labels are
-preserved as stable speaker IDs in the target text. Speech mode, pitch and OCR
-regions are still not annotated, so this remains a preparation phase rather
-than the final multimodal training job.
+The VTT files use WebVTT voice tags such as ``<v 秦越>...``. Names are used only
+as source annotations while building each episode; the model-facing IDs are
+assigned automatically as S01, S02, ... in first-appearance order. EP06 is kept
+chronological as a blind test split.
 """
 
 from __future__ import annotations
@@ -199,52 +199,33 @@ def run_ffmpeg(
     subprocess.run(audio_cmd, check=True)
 
 
-def target_for_chunk(
-    group: list[dict[str, Any]],
-    chunk_start: float,
-    speaker_map: dict[str, str],
-    side_role_map: dict[str, str],
-) -> str:
-    records: list[str] = []
-    speaker_labels = []
+def speaker_labels_in_group(group: list[dict[str, Any]]) -> list[str]:
+    labels: list[str] = []
     for cue in group:
         for segment in cue.get("segments", []):
             label = segment.get("speaker_label")
-            if label and label not in speaker_labels:
-                speaker_labels.append(label)
+            if label and label not in labels:
+                labels.append(label)
+    return labels
 
-    side_ids: dict[str, str] = {}
+
+def target_for_chunk(
+    group: list[dict[str, Any]],
+    chunk_start: float,
+    episode_speakers: dict[str, str],
+) -> str:
+    records: list[str] = []
+    speaker_labels = speaker_labels_in_group(group)
 
     def speaker_id_for(label: str) -> str:
-        if label in speaker_map:
-            return speaker_map[label]
-        if label not in side_ids:
-            side_ids[label] = f"M{len(side_ids) + 1:02d}"
-        return side_ids[label]
-
-    def role_for(label: str) -> str:
-        if label in side_role_map:
-            return side_role_map[label]
-        normalized = label.casefold()
-        if any(token in normalized for token in ("同桌", "同学", "bạn cùng bàn", "classmate")):
-            return "classmate"
-        if any(token in normalized for token in ("保安", "保卫", "bác bảo vệ", "security")):
-            return "security_guard"
-        if any(token in normalized for token in ("收银", "thu ngân", "cashier")):
-            return "cashier"
-        if any(token in normalized for token in ("员工", "店员", "nhân viên", "staff")):
-            return "shop_staff"
-        if any(token in normalized for token in ("客户", "顾客", "khách", "customer")):
-            return "customer"
-        if any(token in normalized for token in ("旁白", "画外", "voiceover")):
-            return "voiceover"
-        return "side_character"
+        if label not in episode_speakers:
+            episode_speakers[label] = f"S{len(episode_speakers) + 1:02d}"
+        return episode_speakers[label]
 
     # SPK records must precede UTT/TXT records in each target chunk.
     for label in speaker_labels:
         speaker_id = speaker_id_for(label)
-        visual_desc = "unknown" if label in speaker_map else role_for(label)
-        records.append(f"SPK|{speaker_id}|{visual_desc}|unknown")
+        records.append(f"SPK|{speaker_id}|unknown|unknown")
 
     for cue in group:
         start = format_time(cue["start"] - chunk_start)
@@ -290,12 +271,14 @@ def main() -> int:
     source_dir = root / config["source_dir"]
     output_dir = root / config["output_dir"]
     clips_dir = output_dir / "clips"
-    speaker_map = config.get("speaker_map", {})
-    side_role_map = config.get("side_role_map", {})
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    all_records: list[dict[str, Any]] = []
-    selected_episodes = set(config.get("episodes", ["EP01", "EP02", "EP03"]))
+    train_episodes = list(config.get("train_episodes", []))
+    test_episodes = list(config.get("test_episodes", []))
+    selected_episodes = set(train_episodes + test_episodes)
+    records_by_split: dict[str, list[dict[str, Any]]] = {
+        "train": [], "validation": [], "test": []
+    }
 
     for zh_path in sorted(source_dir.glob("*accurate.zh.vtt")):
         episode = episode_id(zh_path)
@@ -309,6 +292,9 @@ def main() -> int:
             float(config["max_chunk_sec"]),
             float(config["min_chunk_sec"]),
         )
+        episode_speakers: dict[str, str] = {}
+        previous_chunk_speakers: list[str] = []
+        previous_chunk_labels: list[dict[str, str]] = []
 
         for index, group in enumerate(groups, 1):
             cue_start = group[0]["start"]
@@ -329,7 +315,13 @@ def main() -> int:
                     chunk_end,
                 )
 
-            all_records.append({
+            target = target_for_chunk(group, chunk_start, episode_speakers)
+            current_chunk_labels = [
+                {"id": episode_speakers[label], "source_label": label}
+                for label in speaker_labels_in_group(group)
+            ]
+            current_chunk_speakers = [item["id"] for item in current_chunk_labels]
+            row = {
                 "id": sample_id,
                 "episode": episode,
                 "video_path": video_clip.relative_to(output_dir).as_posix(),
@@ -339,27 +331,27 @@ def main() -> int:
                 "chunk_end_sec": round(chunk_end, 3),
                 "duration_sec": round(chunk_end - chunk_start, 3),
                 "prev_state": {
-                    "speakers": sorted({
-                        cue_segment["speaker_label"]
-                        for cue in group
-                        for cue_segment in cue.get("segments", [])
-                        if cue_segment.get("speaker_label")
-                    }),
-                    "note": "Speaker labels read from accurate.zh.vtt voice tags",
+                    "speakers": previous_chunk_speakers,
+                    "speaker_labels": previous_chunk_labels,
+                    "known_speakers": list(episode_speakers.values()),
+                    "note": "Episode-local IDs assigned by first appearance in accurate.zh.vtt",
                 },
-                "target": target_for_chunk(group, chunk_start, speaker_map, side_role_map),
+                "target": target,
                 "source_cues": group,
                 "weak_labels": True,
                 "label_status": "subtitle_and_speaker_aligned",
-            })
+            }
+            records_by_split["test" if episode in test_episodes else "train"].append(row)
+            previous_chunk_speakers = current_chunk_speakers
+            previous_chunk_labels = current_chunk_labels
 
     rng = random.Random(int(config.get("seed", 0)))
-    rng.shuffle(all_records)
-    train_count = round(len(all_records) * 0.8)
+    rng.shuffle(records_by_split["train"])
+    train_count = round(len(records_by_split["train"]) * 0.8)
     split_rows = {
-        "train": all_records[:train_count],
-        "validation": all_records[train_count:],
-        "test": [],
+        "train": records_by_split["train"][:train_count],
+        "validation": records_by_split["train"][train_count:],
+        "test": sorted(records_by_split["test"], key=lambda row: row["chunk_start_sec"]),
     }
 
     for split, rows in split_rows.items():
@@ -369,6 +361,7 @@ def main() -> int:
                 handle.write(json.dumps(row, ensure_ascii=False) + "\n")
         print(f"{split}: {len(rows)} records written")
 
+    all_records = split_rows["train"] + split_rows["validation"] + split_rows["test"]
     manifest = output_dir / "multimodal_manifest.jsonl"
     with manifest.open("w", encoding="utf-8") as handle:
         for row in all_records:
@@ -377,12 +370,11 @@ def main() -> int:
     summary = {
         "samples": len(all_records),
         "weak_labels": True,
-        "speaker_labels": speaker_map,
-        "side_role_map": side_role_map,
         "label_status": "subtitle_and_speaker_aligned",
         "max_chunk_sec": config["max_chunk_sec"],
         "seed": config.get("seed"),
-        "episodes": sorted(selected_episodes),
+        "train_episodes": train_episodes,
+        "test_episodes": test_episodes,
         "splits": {
             split: len(rows) for split, rows in split_rows.items()
         },

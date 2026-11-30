@@ -6,24 +6,7 @@
   "context_pad_sec": 1.0,
   "extract_media": false,
   "seed": 20261130,
-  "episodes": ["EP01", "EP02", "EP03", "EP04", "EP05", "EP06"],
-  "speaker_map": {
-    "秦越": "S01",
-    "江筱爱": "S02",
-    "餐厅老板": "S03",
-    "小艾阿姨": "S04",
-    "同事_1": "S05",
-    "小李": "S06",
-    "林澜": "S07"
-  },
-  "side_role_map": {
-    "Bạn cùng bàn": "classmate",
-    "Bác bảo vệ": "security_guard",
-    "Nhân viên thu ngân": "cashier",
-    "Nhân viên cửa hàng": "shop_staff",
-    "Khách hàng": "customer",
-    "旁白": "voiceover",
-    "画外音": "voiceover"
-  }
+  "train_episodes": ["EP01", "EP02", "EP03", "EP04", "EP05"],
+  "test_episodes": ["EP06"]
 }
 

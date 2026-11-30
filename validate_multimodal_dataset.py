@@ -26,7 +26,7 @@ def seconds(value: str) -> float:
     return hours * 3600 + minutes * 60 + secs + millis / 1000
 
 
-def parse_target(target: str, duration: float, speaker_ids: set[str]) -> dict[str, int]:
+def parse_target(target: str, duration: float) -> dict[str, int]:
     counts = {"SPK": 0, "UTT": 0, "TXT": 0}
     declared_speakers: set[str] = set()
     semantic_valid = True
@@ -41,7 +41,7 @@ def parse_target(target: str, duration: float, speaker_ids: set[str]) -> dict[st
                 raise ValueError(f"bad SPK line {line_number}: {line!r}")
             if seen_utterance:
                 semantic_valid = False
-            if fields[1] not in speaker_ids and not re.fullmatch(r"M\d{2}", fields[1]):
+            if not re.fullmatch(r"S\d{2,}", fields[1]):
                 semantic_valid = False
             declared_speakers.add(fields[1])
             counts["SPK"] += 1
@@ -86,8 +86,6 @@ def main() -> int:
     root = Path(__file__).resolve().parent
     config = json.loads((root / "prepare_config.json").read_text(encoding="utf-8"))
     dataset_dir = root / config["output_dir"]
-    speaker_map = config.get("speaker_map", {})
-    speaker_ids = set(speaker_map.values())
     report: dict[str, Any] = {"status": "ok", "splits": {}, "errors": []}
 
     for split in ("train", "validation", "test"):
@@ -107,7 +105,7 @@ def main() -> int:
                     media_path = dataset_dir / row[media_key]
                     if config.get("extract_media", True) and not media_path.exists():
                         raise ValueError(f"missing media: {row[media_key]}")
-                counts = parse_target(row["target"], float(row["duration_sec"]), speaker_ids)
+                counts = parse_target(row["target"], float(row["duration_sec"]))
                 split_report["utt"] += counts["UTT"]
                 split_report["txt"] += counts["TXT"]
                 split_report["spk"] += counts["SPK"]
@@ -119,6 +117,31 @@ def main() -> int:
             except (KeyError, TypeError, ValueError) as exc:
                 report["errors"].append({"split": split, "id": row.get("id"), "error": str(exc)})
         report["splits"][split] = split_report
+
+    train_episodes = set(config.get("train_episodes", []))
+    test_episodes = set(config.get("test_episodes", []))
+    for split in ("train", "validation"):
+        for row in load_rows(dataset_dir / f"{split}_multimodal.jsonl"):
+            if row.get("episode") not in train_episodes:
+                report["errors"].append({
+                    "split": split,
+                    "id": row.get("id"),
+                    "error": "non-training episode found in train/validation split",
+                })
+    test_rows = load_rows(dataset_dir / "test_multimodal.jsonl")
+    if any(row.get("episode") not in test_episodes for row in test_rows):
+        report["errors"].append({
+            "split": "test",
+            "id": None,
+            "error": "test split contains an episode outside test_episodes",
+        })
+    test_starts = [float(row["chunk_start_sec"]) for row in test_rows]
+    if test_starts != sorted(test_starts):
+        report["errors"].append({
+            "split": "test",
+            "id": None,
+            "error": "test chunks are not in chronological order",
+        })
 
     if report["errors"]:
         report["status"] = "failed"

@@ -5,6 +5,7 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 ## [Unreleased]
 
 ### Added
+- Reworked v0.3 dataset preparation to assign episode-local `S01`, `S02`, ... IDs by first speaker appearance, carry previous-chunk speaker state, and reserve chronological EP06 data for blind testing.
 - Prepared the v0.3 local multimodal dataset across EP01-EP06: 121 chunks with a deterministic 97 train / 24 validation split, fixed S01-S07 mapping, and per-chunk M01-M03 side-character IDs with English role descriptors.
 - Added v0.3 preparation and validation scripts with safe handling for unvoiced `line:90%` subtitle cues as `TXT|...|sub|...`.
 - Prepared v0.2 data from EP01-EP03: 67 chunks, fixed seed, 54 train / 13 validation, and all 10 speakers mapped.
@@ -20,6 +21,7 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 
 ### Changed
 - Chuyển đổi schema trong `core-types` phân biệt rõ `sub` (`line:90%`) và `cap` (`line:20%`), đồng thời không làm mất UTT không trùng với TXT caption.
+- Removed per-title `speaker_map` and `side_role_map` configuration; train/validation now use EP01-EP05 and test uses EP06 only.
 - Hardened chunk stitching to search the complete overlap window, so an interleaved `line:20%` caption cannot prevent duplicate dialogue coalescing.
 
 ### Fixed
