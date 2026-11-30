@@ -94,7 +94,7 @@ def stitch_episode_vtt(rows: list[dict], speaker_map: dict[str, str], overlap: f
                 continue
             m = TXT_RE.match(line.strip())
             if m and m.group(3) != "ignore":
-                cues.append((offset + ts_seconds(m.group(1)), offset + ts_seconds(m.group(2)), "txt", "", m.group(5), ""))
+                cues.append((offset + ts_seconds(m.group(1)), offset + ts_seconds(m.group(2)), "txt", "", m.group(4), ""))
     cues.sort(key=lambda x: (x[0], x[1]))
     kept = []
     for cue in cues:
