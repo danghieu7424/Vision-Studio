@@ -5,6 +5,7 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 ## [Unreleased]
 
 ### Added
+- Prepared v0.2 data from EP01-EP03: 67 chunks, fixed seed, 54 train / 13 validation, and all 10 speakers mapped.
 - Thêm `export_spk_utt_txt_vtt` trong `core-qa` để chuyển trực tiếp schema `SPK|UTT|TXT` sang WebVTT, giữ thoại `line:90%`, caption `line:20%` và voice tag khi có speaker ID xác định.
 - Bổ sung unit test cho voice tag, timestamp/position WebVTT và ký tự `|` trong thoại.
 
@@ -105,8 +106,6 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 - Thêm `compute_reverb_score` (DSP autocorrelation), `classify_speech_mode`, và bộ gọi `reference/OCR/ocr-cli/ocr-cli.exe` trong `core-perception`.
 - Thêm `VramOrchestrator` (RAII `Drop`), `OllamaVlmBackend`, `GlossaryFallbackBackend`, và `translate_scene_with_qa` trong `core-vlm`.
 - Thêm Local Axum Server + CLI runner (`vision-sub-studio --cli`) nhúng giao diện Hybrid FSD + Atomic SCSS Glassmorphism (`frontend/dist`) qua `rust-embed`.
-## [Unreleased]
-
 ### Added
 
 - Phase A multimodal smoke test completed on Colab T4 with Thinker-only Qwen2.5-Omni, decord/PyAV video compatibility, and peak VRAM of 3.818 GiB.
