@@ -94,3 +94,15 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 - Thêm `compute_reverb_score` (DSP autocorrelation), `classify_speech_mode`, và bộ gọi `reference/OCR/ocr-cli/ocr-cli.exe` trong `core-perception`.
 - Thêm `VramOrchestrator` (RAII `Drop`), `OllamaVlmBackend`, `GlossaryFallbackBackend`, và `translate_scene_with_qa` trong `core-vlm`.
 - Thêm Local Axum Server + CLI runner (`vision-sub-studio --cli`) nhúng giao diện Hybrid FSD + Atomic SCSS Glassmorphism (`frontend/dist`) qua `rust-embed`.
+## [Unreleased]
+
+### Added
+
+- Phase A multimodal smoke test completed on Colab T4 with Thinker-only Qwen2.5-Omni, decord/PyAV video compatibility, and peak VRAM of 3.818 GiB.
+- Phase B multimodal QLoRA overfit completed for 10 samples and 10 epochs; training loss decreased from 0.289413 to 0.021691.
+- Added the studio milestone working agreement in `AGENTS.md`.
+
+### Fixed
+
+- Patched Phase B evaluation to use the dataset media root and save the model/processor before evaluator execution.
+
