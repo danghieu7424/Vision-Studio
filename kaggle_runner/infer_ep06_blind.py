@@ -48,6 +48,16 @@ def generated_speakers(prediction: str) -> list[dict[str, str]]:
     return result
 
 
+def prompt_for(row: dict, state: dict) -> str:
+    return (
+        "Analyze the attached video and separate WAV audio. Output only pipe records: "
+        "SPK|speaker_id|visual_desc|vocal_desc, UTT|t0|t1|speaker_id|speech_mode|confidence|text, "
+        "or TXT|t0|t1|kind|text. speech_mode must be oral, monologue, telepathy, or unknown; "
+        "kind must be sub, cap, or ignore. No markdown or explanation.\n"
+        f"sample_id={row['id']}\nprev_state={json.dumps(state, ensure_ascii=False)}"
+    )
+
+
 def schema_valid(raw: str) -> bool:
     seen = False
     for line in raw.splitlines():
@@ -159,14 +169,20 @@ def main() -> int:
         conversation = [{"role": "user", "content": [
             {"type": "video", "video": str(video), "fps": 1.0, "min_pixels": 128 * 128, "max_pixels": 256 * 256},
             {"type": "audio", "audio": str(audio)},
-            {"type": "text", "text": "Output only SPK|speaker_id|visual_desc|vocal_desc, UTT|t0|t1|speaker_id|speech_mode|confidence|text, or TXT|t0|t1|kind|text. speech_mode=oral|monologue|telepathy|unknown; kind=sub|cap|ignore; no markdown. prev_state=" + json.dumps(state, ensure_ascii=False)},
+            {"type": "text", "text": prompt_for(row, state)},
         ]}]
         text = processor.apply_chat_template(conversation, add_generation_prompt=True, tokenize=False)
         audios, images, videos = process_mm_info(conversation, use_audio_in_video=False)
         with torch.inference_mode():
             inputs = processor(text=text, audio=audios, images=images, videos=videos, fps=1.0, min_pixels=128 * 128, max_pixels=256 * 256, return_tensors="pt", padding=True).to(model.device)
             prompt_len = inputs["input_ids"].shape[1]
-            generated = model.generate(**inputs, max_new_tokens=768)
+            generated = model.generate(
+                **inputs,
+                max_new_tokens=768,
+                do_sample=False,
+                eos_token_id=processor.tokenizer.eos_token_id,
+                pad_token_id=processor.tokenizer.pad_token_id or processor.tokenizer.eos_token_id,
+            )
         prediction = processor.batch_decode(generated[:, prompt_len:], skip_special_tokens=True)[0].strip()
         valid = schema_valid(prediction)
         predictions.append({"id": row["id"], "episode": "EP06", "chunk_start_sec": row["chunk_start_sec"], "prediction": prediction, "prev_state_used": state, "schema_valid": valid})
