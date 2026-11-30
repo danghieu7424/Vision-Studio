@@ -1,0 +1,23 @@
+{
+  "source_dir": "dataset/橙橙小爱",
+  "output_dir": "dataset/橙橙小爱/multimodal",
+  "max_chunk_sec": 15.0,
+  "min_chunk_sec": 8.0,
+  "context_pad_sec": 1.0,
+  "extract_media": false,
+  "seed": 20261130,
+  "episodes": ["EP01", "EP02", "EP03"],
+  "speaker_map": {
+    "秦越": "S01",
+    "江筱爱": "S02",
+    "餐厅老板": "S03",
+    "小艾阿姨": "S04",
+    "同事_1": "S05",
+    "小李": "S06",
+    "林澜": "S07",
+    "Bạn cùng bàn": "S08",
+    "Mẹ bạn cùng bàn": "S09",
+    "Cô giáo": "S10"
+  }
+}
+

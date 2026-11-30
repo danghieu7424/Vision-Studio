@@ -6,6 +6,7 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 
 ### Added
 - Prepared v0.2 data from EP01-EP03: 67 chunks, fixed seed, 54 train / 13 validation, and all 10 speakers mapped.
+- Published the v0.2 EP01-EP03 dataset files and Kaggle Draft configuration with 54 train / 13 validation samples and output directory `v0.2-ep01-03`.
 - Thêm `export_spk_utt_txt_vtt` trong `core-qa` để chuyển trực tiếp schema `SPK|UTT|TXT` sang WebVTT, giữ thoại `line:90%`, caption `line:20%` và voice tag khi có speaker ID xác định.
 - Bổ sung unit test cho voice tag, timestamp/position WebVTT và ký tự `|` trong thoại.
 
@@ -15,6 +16,22 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 ### Fixed
 - Đồng nhất `tokenizers` không dùng feature `esaxx_fast`/CRT tĩnh trên MSVC, tránh xung đột `/MT` và `/MD` với `ort-sys`.
 - Sửa bridge freeze của `core-demux` để không làm mất mẫu và điều chỉnh thời gian attack ducking để giữ đúng độ dài/điều kiện kiểm thử.
+
+### Added
+
+- Phase A multimodal smoke test completed on Colab T4 with Thinker-only Qwen2.5-Omni, decord/PyAV video compatibility, and peak VRAM of 3.818 GiB.
+- Phase B multimodal QLoRA overfit completed for 10 samples and 10 epochs; training loss decreased from 0.289413 to 0.021691.
+- Added the studio milestone working agreement in `AGENTS.md`.
+
+### Fixed
+
+- Patched Phase B evaluation to use the dataset media root and save the model/processor before evaluator execution.
+- Added private Kaggle dataset packaging for 67 multimodal chunks and the Phase B adapter.
+- Added Kaggle kernel metadata and a GPU-0 smoke-inference runner; the pushed kernel was still `QUEUED` after the 45-second polling limit.
+- Corrected the Kaggle kernel metadata slug and pushed smoke-test version 2 after the previous queued run was cancelled.
+- Published the patched training/inference scripts and v0.1 Kaggle configuration into the private multimodal dataset for direct execution in Kaggle Draft Session.
+- Accepted Kaggle v0.1 pilot artifact: 6 epochs completed on 24/22 samples, train loss 0.045748, validation loss 0.114508, and schema-valid rate 5/5. Added recovered metrics and automatic timestamped adapter resolution for local inference.
+- Added the `SPK|UTT|TXT` parser and chunk-to-subtitle conversion in `core-types`, plus deterministic `.ass` styles in `core-qa`; focused tests pass and v0.1 sample `.srt`/`.ass` artifacts were generated.
 
 ## [0.7.1] — 2026-11-30
 
@@ -106,19 +123,4 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 - Thêm `compute_reverb_score` (DSP autocorrelation), `classify_speech_mode`, và bộ gọi `reference/OCR/ocr-cli/ocr-cli.exe` trong `core-perception`.
 - Thêm `VramOrchestrator` (RAII `Drop`), `OllamaVlmBackend`, `GlossaryFallbackBackend`, và `translate_scene_with_qa` trong `core-vlm`.
 - Thêm Local Axum Server + CLI runner (`vision-sub-studio --cli`) nhúng giao diện Hybrid FSD + Atomic SCSS Glassmorphism (`frontend/dist`) qua `rust-embed`.
-### Added
-
-- Phase A multimodal smoke test completed on Colab T4 with Thinker-only Qwen2.5-Omni, decord/PyAV video compatibility, and peak VRAM of 3.818 GiB.
-- Phase B multimodal QLoRA overfit completed for 10 samples and 10 epochs; training loss decreased from 0.289413 to 0.021691.
-- Added the studio milestone working agreement in `AGENTS.md`.
-
-### Fixed
-
-- Patched Phase B evaluation to use the dataset media root and save the model/processor before evaluator execution.
-- Added private Kaggle dataset packaging for 67 multimodal chunks and the Phase B adapter.
-- Added Kaggle kernel metadata and a GPU-0 smoke-inference runner; the pushed kernel was still `QUEUED` after the 45-second polling limit.
-- Corrected the Kaggle kernel metadata slug and pushed smoke-test version 2 after the previous queued run was cancelled.
-- Published the patched training/inference scripts and v0.1 Kaggle configuration into the private multimodal dataset for direct execution in Kaggle Draft Session.
-- Accepted Kaggle v0.1 pilot artifact: 6 epochs completed on 24/22 samples, train loss 0.045748, validation loss 0.114508, and schema-valid rate 5/5. Added recovered metrics and automatic timestamped adapter resolution for local inference.
-- Added the `SPK|UTT|TXT` parser and chunk-to-subtitle conversion in `core-types`, plus deterministic `.ass` styles in `core-qa`; focused tests pass and v0.1 sample `.srt`/`.ass` artifacts were generated.
 
