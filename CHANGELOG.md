@@ -5,6 +5,7 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 ## [Unreleased]
 
 ### Added
+- Imported the v0.3 EP01-EP05 adapter artifact (`20261130-162125`) and added blind sequential EP06 inference tooling for Kaggle GPU. The runner ignores test `prev_state`, carries only generated `SPK` records between chunks, validates schema, and writes `EP06_blind_predictions.jsonl` plus `EP06_pred.vtt`.
 - Reworked v0.3 dataset preparation to assign episode-local `S01`, `S02`, ... IDs by first speaker appearance, carry previous-chunk speaker state, and reserve chronological EP06 data for blind testing.
 - Versioned the private Kaggle v0.3 dataset with 121 media-backed chunks: 82 train / 21 validation from EP01-EP05 and 18 chronological blind-test chunks from EP06.
 - Added v0.3 preparation and validation scripts with safe handling for unvoiced `line:90%` subtitle cues as `TXT|...|sub|...`.
@@ -36,6 +37,9 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 - Published the patched training/inference scripts and v0.1 Kaggle configuration into the private multimodal dataset for direct execution in Kaggle Draft Session.
 - Accepted Kaggle v0.1 pilot artifact: 6 epochs completed on 24/22 samples, train loss 0.045748, validation loss 0.114508, and schema-valid rate 5/5. Added recovered metrics and automatic timestamped adapter resolution for local inference.
 - Added the `SPK|UTT|TXT` parser and chunk-to-subtitle conversion in `core-types`, plus deterministic `.ass` styles in `core-qa`; focused tests pass and v0.1 sample `.srt`/`.ass` artifacts were generated.
+
+### Fixed
+- Documented that local GT 710 (1 GiB) is post-processing-only; Qwen2.5-Omni inference must run on Kaggle T4.
 
 ## [0.7.1] — 2026-11-30
 
