@@ -5,6 +5,8 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 ## [Unreleased]
 
 ### Added
+- Prepared the v0.3 local multimodal dataset across EP01-EP06: 121 chunks with a deterministic 97 train / 24 validation split, fixed S01-S07 mapping, and per-chunk M01-M03 side-character IDs with English role descriptors.
+- Added v0.3 preparation and validation scripts with safe handling for unvoiced `line:90%` subtitle cues as `TXT|...|sub|...`.
 - Prepared v0.2 data from EP01-EP03: 67 chunks, fixed seed, 54 train / 13 validation, and all 10 speakers mapped.
 - Published the v0.2 EP01-EP03 dataset files and Kaggle Draft configuration with 54 train / 13 validation samples and output directory `v0.2-ep01-03`.
 - Accepted the v0.2 Kaggle artifact: 6 epochs on 54/13 samples, train loss `0.030811`, validation loss `0.100653`, schema-valid rate `5/5`, and sample peak VRAM `9.713 GiB`.
@@ -18,8 +20,10 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 
 ### Changed
 - Chuyển đổi schema trong `core-types` phân biệt rõ `sub` (`line:90%`) và `cap` (`line:20%`), đồng thời không làm mất UTT không trùng với TXT caption.
+- Hardened chunk stitching to search the complete overlap window, so an interleaved `line:20%` caption cannot prevent duplicate dialogue coalescing.
 
 ### Fixed
+- Synchronized the corrected EP04-EP06 subtitle sources, including EP06's `00:01:32.003` `line:90%` setting; no Kaggle upload was performed.
 - Đồng nhất `tokenizers` không dùng feature `esaxx_fast`/CRT tĩnh trên MSVC, tránh xung đột `/MT` và `/MD` với `ort-sys`.
 - Sửa bridge freeze của `core-demux` để không làm mất mẫu và điều chỉnh thời gian attack ducking để giữ đúng độ dài/điều kiện kiểm thử.
 - Raised multimodal inference and evaluator generation limits from 384 to 768 tokens to reduce end-of-chunk truncation.

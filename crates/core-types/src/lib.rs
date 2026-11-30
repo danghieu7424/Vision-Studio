@@ -380,12 +380,22 @@ pub fn stitch_spk_utt_txt_chunks(
 
     let mut stitched: Vec<FinalSubtitleCue> = Vec::with_capacity(cues.len());
     for cue in cues {
-        if let Some(previous) = stitched.last_mut()
-            && previous.speaker_id == cue.speaker_id
-            && previous.vi_text == cue.vi_text
-            && cue.start_ms <= previous.end_ms.saturating_add(overlap_ms)
-            && previous.start_ms.abs_diff(cue.start_ms) <= overlap_ms
-        {
+        let duplicate_index = stitched
+            .iter()
+            .enumerate()
+            .rev()
+            .take_while(|(_, previous)| {
+                previous.end_ms.saturating_add(overlap_ms) >= cue.start_ms
+            })
+            .find(|(_, previous)| {
+                previous.speaker_id == cue.speaker_id
+                    && previous.vi_text == cue.vi_text
+                    && cue.start_ms <= previous.end_ms.saturating_add(overlap_ms)
+                    && previous.start_ms.abs_diff(cue.start_ms) <= overlap_ms
+            })
+            .map(|(index, _)| index);
+        if let Some(index) = duplicate_index {
+            let previous = &mut stitched[index];
             previous.start_ms = previous.start_ms.min(cue.start_ms);
             previous.end_ms = previous.end_ms.max(cue.end_ms);
             continue;
@@ -432,6 +442,25 @@ mod spk_utt_txt_tests {
         assert_eq!(cues[0].speaker_id, "秦越");
         assert_eq!((cues[0].start_ms, cues[0].end_ms), (1_000, 2_000));
         assert_eq!(cues[1].vi_text, "next");
+    }
+
+    #[test]
+    fn stitches_duplicate_dialogue_past_interleaved_caption() {
+        let chunks = vec![
+            StitchChunkPrediction {
+                start_ms: 0,
+                prediction: "SPK|S01|x|y\nUTT|00:00:01.000|00:00:02.000|S01|oral|1|hello\nTXT|00:00:01.000|00:00:02.000|sub|hello".into(),
+            },
+            StitchChunkPrediction {
+                start_ms: 1_000,
+                prediction: "SPK|S01|x|y\nTXT|00:00:00.400|00:00:00.600|cap|东西\nUTT|00:00:00.700|00:00:01.700|S01|oral|1|hello\nTXT|00:00:00.700|00:00:01.700|sub|hello".into(),
+            },
+        ];
+        let cues = stitch_spk_utt_txt_chunks(&chunks, &HashMap::new(), 1_000).unwrap();
+        assert_eq!(cues.len(), 2);
+        assert_eq!(cues[0].vi_text, "hello");
+        assert_eq!((cues[0].start_ms, cues[0].end_ms), (1_000, 2_700));
+        assert_eq!(cues[1].vi_text, "东西");
     }
 
     #[test]
