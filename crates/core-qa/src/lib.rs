@@ -2,7 +2,11 @@
 
 use anyhow::{Context, Result};
 use core_ontology::DirectedRelationshipGraph;
-use core_types::{FinalSubtitleCue, RawSubtitleCue, TranslatedCue, parse_spk_utt_txt};
+use core_types::{
+    FinalSubtitleCue, RawSubtitleCue, StitchChunkPrediction, TranslatedCue, parse_spk_utt_txt,
+    stitch_spk_utt_txt_chunks,
+};
+use std::collections::HashMap;
 use std::fmt::Write as _;
 
 /// Error returned when a translated cue violates directed pronoun rules or index-lock invariants.
@@ -301,6 +305,18 @@ pub fn export_spk_utt_txt_vtt(raw: &str, max_line_chars: usize) -> Result<String
         &chunk.to_final_subtitle_cues(),
         max_line_chars,
     ))
+}
+
+/// Stitch chunk-local model outputs and export one episode WebVTT.
+pub fn stitch_episode_vtt(
+    chunks: &[StitchChunkPrediction],
+    speaker_map: &HashMap<String, String>,
+    overlap_ms: u64,
+    max_line_chars: usize,
+) -> Result<String> {
+    let cues = stitch_spk_utt_txt_chunks(chunks, speaker_map, overlap_ms)
+        .map_err(anyhow::Error::msg)?;
+    Ok(export_vi_vtt(&cues, max_line_chars))
 }
 
 /// Export final cues to SubRip (`.srt`).

@@ -9,8 +9,12 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 - Published the v0.2 EP01-EP03 dataset files and Kaggle Draft configuration with 54 train / 13 validation samples and output directory `v0.2-ep01-03`.
 - Accepted the v0.2 Kaggle artifact: 6 epochs on 54/13 samples, train loss `0.030811`, validation loss `0.100653`, schema-valid rate `5/5`, and sample peak VRAM `9.713 GiB`.
 - Exported a v0.2 sample prediction to WebVTT with the `S01`/`S02` character map (`秦越`/`江筱爱`) and voice tags.
+- Added `stitch_episode_vtt`/`stitch_spk_utt_txt_chunks` to merge chunk predictions onto the episode timeline, deduplicate 1-second overlaps, and resolve mapped speaker voice tags; EP01 smoke stitching covered 24 chunks.
 - Thêm `export_spk_utt_txt_vtt` trong `core-qa` để chuyển trực tiếp schema `SPK|UTT|TXT` sang WebVTT, giữ thoại `line:90%`, caption `line:20%` và voice tag khi có speaker ID xác định.
 - Bổ sung unit test cho voice tag, timestamp/position WebVTT và ký tự `|` trong thoại.
+- Phase A multimodal smoke test completed on Colab T4 with Thinker-only Qwen2.5-Omni, decord/PyAV video compatibility, and peak VRAM of 3.818 GiB.
+- Phase B multimodal QLoRA overfit completed for 10 samples and 10 epochs; training loss decreased from 0.289413 to 0.021691.
+- Added the studio milestone working agreement in `AGENTS.md`.
 
 ### Changed
 - Chuyển đổi schema trong `core-types` phân biệt rõ `sub` (`line:90%`) và `cap` (`line:20%`), đồng thời không làm mất UTT không trùng với TXT caption.
@@ -18,15 +22,7 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 ### Fixed
 - Đồng nhất `tokenizers` không dùng feature `esaxx_fast`/CRT tĩnh trên MSVC, tránh xung đột `/MT` và `/MD` với `ort-sys`.
 - Sửa bridge freeze của `core-demux` để không làm mất mẫu và điều chỉnh thời gian attack ducking để giữ đúng độ dài/điều kiện kiểm thử.
-
-### Added
-
-- Phase A multimodal smoke test completed on Colab T4 with Thinker-only Qwen2.5-Omni, decord/PyAV video compatibility, and peak VRAM of 3.818 GiB.
-- Phase B multimodal QLoRA overfit completed for 10 samples and 10 epochs; training loss decreased from 0.289413 to 0.021691.
-- Added the studio milestone working agreement in `AGENTS.md`.
-
-### Fixed
-
+- Raised multimodal inference and evaluator generation limits from 384 to 768 tokens to reduce end-of-chunk truncation.
 - Patched Phase B evaluation to use the dataset media root and save the model/processor before evaluator execution.
 - Added private Kaggle dataset packaging for 67 multimodal chunks and the Phase B adapter.
 - Added Kaggle kernel metadata and a GPU-0 smoke-inference runner; the pushed kernel was still `QUEUED` after the 45-second polling limit.

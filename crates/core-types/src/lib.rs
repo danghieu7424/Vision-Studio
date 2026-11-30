@@ -1,6 +1,7 @@
 //! Shared zero-copy data structures, index-locked subtitle cues, and directed pronoun edges.
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// Character gender used by the deterministic pronoun linter to prevent role-swapping.
@@ -181,6 +182,13 @@ pub struct SpkUttTxtChunk {
     pub screen_texts: Vec<TxtRecord>,
 }
 
+/// One model prediction and its position on the original episode timeline.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StitchChunkPrediction {
+    pub start_ms: u64,
+    pub prediction: String,
+}
+
 fn parse_timestamp_ms(value: &str) -> Result<u64, String> {
     let value = value.trim();
     let parts: Vec<&str> = value.split(':').collect();
@@ -347,9 +355,53 @@ impl SpkUttTxtChunk {
     }
 }
 
+/// Stitch chunk-local model outputs onto one episode timeline.
+///
+/// Speaker IDs are resolved through `speaker_map`. Identical cues repeated in
+/// an overlap window are coalesced while preserving the widest time span.
+pub fn stitch_spk_utt_txt_chunks(
+    chunks: &[StitchChunkPrediction],
+    speaker_map: &HashMap<String, String>,
+    overlap_ms: u64,
+) -> Result<Vec<FinalSubtitleCue>, String> {
+    let mut cues = Vec::new();
+    for chunk in chunks {
+        let parsed = parse_spk_utt_txt(&chunk.prediction)?;
+        for mut cue in parsed.to_final_subtitle_cues() {
+            cue.start_ms = cue.start_ms.saturating_add(chunk.start_ms);
+            cue.end_ms = cue.end_ms.saturating_add(chunk.start_ms);
+            if let Some(name) = speaker_map.get(&cue.speaker_id) {
+                cue.speaker_id = name.clone();
+            }
+            cues.push(cue);
+        }
+    }
+    cues.sort_by_key(|cue| (cue.start_ms, cue.end_ms));
+
+    let mut stitched: Vec<FinalSubtitleCue> = Vec::with_capacity(cues.len());
+    for cue in cues {
+        if let Some(previous) = stitched.last_mut()
+            && previous.speaker_id == cue.speaker_id
+            && previous.vi_text == cue.vi_text
+            && cue.start_ms <= previous.end_ms.saturating_add(overlap_ms)
+            && previous.start_ms.abs_diff(cue.start_ms) <= overlap_ms
+        {
+            previous.start_ms = previous.start_ms.min(cue.start_ms);
+            previous.end_ms = previous.end_ms.max(cue.end_ms);
+            continue;
+        }
+        stitched.push(cue);
+    }
+    for (index, cue) in stitched.iter_mut().enumerate() {
+        cue.id = index + 1;
+    }
+    Ok(stitched)
+}
+
 #[cfg(test)]
 mod spk_utt_txt_tests {
-    use super::{SpkUttTxtChunk, parse_spk_utt_txt};
+    use super::{SpkUttTxtChunk, StitchChunkPrediction, parse_spk_utt_txt, stitch_spk_utt_txt_chunks};
+    use std::collections::HashMap;
 
     #[test]
     fn parses_schema_and_embedded_pipes() {
@@ -359,6 +411,27 @@ mod spk_utt_txt_tests {
         assert_eq!(parsed.screen_texts[0].text, "hello | world");
         assert_eq!(parsed.utterances[0].start_ms, 1000);
         assert_eq!(parsed.utterances[0].end_ms, 2500);
+    }
+
+    #[test]
+    fn stitches_overlap_and_resolves_speaker_names() {
+        let chunks = vec![
+            StitchChunkPrediction {
+                start_ms: 0,
+                prediction: "SPK|S01|x|y\nUTT|00:00:01.000|00:00:02.000|S01|oral|1|hello\nTXT|00:00:01.000|00:00:02.000|sub|hello".into(),
+            },
+            StitchChunkPrediction {
+                start_ms: 1_000,
+                prediction: "SPK|S01|x|y\nUTT|00:00:00.000|00:00:01.000|S01|oral|1|hello\nTXT|00:00:00.000|00:00:01.000|sub|hello\nUTT|00:00:01.000|00:00:02.000|S01|oral|1|next\nTXT|00:00:01.000|00:00:02.000|sub|next".into(),
+            },
+        ];
+        let mut speakers = HashMap::new();
+        speakers.insert("S01".into(), "秦越".into());
+        let cues = stitch_spk_utt_txt_chunks(&chunks, &speakers, 1_000).unwrap();
+        assert_eq!(cues.len(), 2);
+        assert_eq!(cues[0].speaker_id, "秦越");
+        assert_eq!((cues[0].start_ms, cues[0].end_ms), (1_000, 2_000));
+        assert_eq!(cues[1].vi_text, "next");
     }
 
     #[test]
