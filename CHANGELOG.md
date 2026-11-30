@@ -4,6 +4,10 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 
 ## [Unreleased]
 
+### Fixed
+- Đồng nhất `tokenizers` không dùng feature `esaxx_fast`/CRT tĩnh trên MSVC, tránh xung đột `/MT` và `/MD` với `ort-sys`.
+- Sửa bridge freeze của `core-demux` để không làm mất mẫu và điều chỉnh thời gian attack ducking để giữ đúng độ dài/điều kiện kiểm thử.
+
 ## [0.7.1] — 2026-11-30
 
 ### Thêm

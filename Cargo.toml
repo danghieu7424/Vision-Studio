@@ -46,7 +46,7 @@ ort = { version = "=2.0.0-rc.11", features = ["directml"] }
 ndarray = "0.17"
 ndarray-npy = "0.11"
 hf-hub = "0.4"
-tokenizers = "0.21"
+tokenizers = { version = "0.21", default-features = false, features = ["fancy-regex", "progressbar"] }
 lazy_static = "1.5"
 rand = "0.8"
 rand_distr = "0.4"

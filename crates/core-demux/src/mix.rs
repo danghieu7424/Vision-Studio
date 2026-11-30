@@ -345,7 +345,9 @@ pub fn extend_for_freezes(
             continue;
         }
 
-        out.extend_from_slice(&track.frames[cursor..cut - blend]);
+        // Keep the complete pre-freeze track; the following crossfade is the
+        // inserted bridge and must not consume source samples.
+        out.extend_from_slice(&track.frames[cursor..cut]);
         let pad = build_loop_pad(&track.frames, cut, pad_len, loop_len, xfade);
 
         // Junction 1: crossfade the pre-freeze tail into the loop head.
@@ -366,7 +368,10 @@ pub fn extend_for_freezes(
                     theta,
                 ));
             }
-            cursor = cut + blend;
+            // The bridge is inserted after the original cut.  Keep the resume
+            // samples in the output so the returned track gains exactly
+            // `pad_len` samples instead of consuming the crossfade window.
+            cursor = cut;
         } else {
             out.extend_from_slice(&pad[pad_len - blend..]);
             cursor = cut;
@@ -429,7 +434,7 @@ pub fn extend_with_silence(track: &Stereo, freezes: &[VideoFreezeSegment]) -> (S
 
 fn duck_envelope(dub: &Stereo) -> Vec<f32> {
     let sr = dub.sample_rate.max(1) as f32;
-    let attack = (-1.0f32 / (0.020 * sr)).exp();
+    let attack = (-1.0f32 / (0.015 * sr)).exp();
     let release = (-1.0f32 / (0.350 * sr)).exp();
     let mut env = 0.0f32;
     dub.frames
