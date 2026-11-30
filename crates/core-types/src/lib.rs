@@ -300,26 +300,30 @@ impl SpkUttTxtChunk {
                         .unwrap_or_else(|| "UNKNOWN".into()),
                     row.text.clone(),
                     utterance.map(|utt| utt.speech_mode.clone()),
-                    (row.kind == "cap").then(|| "line:20%".into()),
+                    match row.kind.as_str() {
+                        "cap" => Some("line:20%".into()),
+                        "sub" => Some("line:90%".into()),
+                        _ => None,
+                    },
                 )
             })
             .collect();
-        if rows.is_empty() {
-            rows = self
-                .utterances
+        let utterance_rows = self.utterances.iter().filter(|utt| {
+            !self
+                .screen_texts
                 .iter()
-                .map(|utt| {
-                    (
-                        utt.start_ms,
-                        utt.end_ms,
-                        utt.speaker_id.clone(),
-                        utt.text.clone(),
-                        Some(utt.speech_mode.clone()),
-                        None,
-                    )
-                })
-                .collect();
-        }
+                .any(|row| row.kind != "ignore" && utt.start_ms < row.end_ms && row.start_ms < utt.end_ms)
+        }).map(|utt| {
+            (
+                utt.start_ms,
+                utt.end_ms,
+                utt.speaker_id.clone(),
+                utt.text.clone(),
+                Some(utt.speech_mode.clone()),
+                Some("line:90%".into()),
+            )
+        });
+        rows.extend(utterance_rows);
         rows.sort_by_key(|row| row.0);
         rows.into_iter()
             .enumerate()

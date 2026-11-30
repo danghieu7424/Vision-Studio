@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result};
 use core_ontology::DirectedRelationshipGraph;
-use core_types::{FinalSubtitleCue, RawSubtitleCue, TranslatedCue};
+use core_types::{FinalSubtitleCue, RawSubtitleCue, TranslatedCue, parse_spk_utt_txt};
 use std::fmt::Write as _;
 
 /// Error returned when a translated cue violates directed pronoun rules or index-lock invariants.
@@ -271,9 +271,36 @@ pub fn export_vi_vtt(cues: &[FinalSubtitleCue], max_line_chars: usize) -> String
                 let _ = writeln!(out, "{} --> {}", start, end);
             }
         }
-        let _ = writeln!(out, "{}\n", wrapped);
+        let text = if cue.vtt_settings.as_deref() == Some("line:20%") {
+            wrapped
+        } else if !is_unknown_speaker(&cue.speaker_id) && !wrapped.starts_with("<v ") {
+            format!("<v {}>{}", cue.speaker_id, wrapped)
+        } else {
+            wrapped
+        };
+        let _ = writeln!(out, "{}\n", text);
     }
     out
+}
+
+fn is_unknown_speaker(speaker_id: &str) -> bool {
+    let normalized = speaker_id.trim().to_ascii_lowercase();
+    normalized.is_empty()
+        || matches!(normalized.as_str(), "unknown" | "s_unknown")
+}
+
+/// Convert one model `SPK|UTT|TXT` chunk directly to WebVTT.
+///
+/// Speaker IDs are used as WebVTT voice labels only when they are not unknown.
+/// A generic `S01` identifier is retained as a label because it is a stable
+/// speaker identity; callers with a character-name map should resolve it
+/// before constructing the final cue.
+pub fn export_spk_utt_txt_vtt(raw: &str, max_line_chars: usize) -> Result<String> {
+    let chunk = parse_spk_utt_txt(raw).map_err(anyhow::Error::msg)?;
+    Ok(export_vi_vtt(
+        &chunk.to_final_subtitle_cues(),
+        max_line_chars,
+    ))
 }
 
 /// Export final cues to SubRip (`.srt`).
@@ -468,6 +495,17 @@ mod tests {
         assert!(ass.contains("Dialogue: 0,0:00:01.00,0:00:02.50,Oral"));
         assert!(ass.contains("Dialogue: 0,0:00:03.00,0:00:04.50,Monologue"));
         assert!(ass.contains("Dialogue: 0,0:00:05.00,0:00:06.50,Caption"));
+    }
+
+    #[test]
+    fn exports_spk_utt_txt_as_vtt_with_voice_and_caption_positions() {
+        let raw = "SPK|秦越|unknown|unknown\nUTT|00:00:01.000|00:00:02.500|秦越|oral|1.0|你好|世界\nTXT|00:00:03.000|00:00:04.000|cap|《夜晚》";
+        let vtt = export_spk_utt_txt_vtt(raw, 38).unwrap();
+        assert!(vtt.contains("00:00:01.000 --> 00:00:02.500 line:90%"));
+        assert!(vtt.contains("<v 秦越>你好|世界"));
+        assert!(vtt.contains("00:00:03.000 --> 00:00:04.000 line:20%"));
+        assert!(vtt.contains("《夜晚》"));
+        assert!(!vtt.contains("<v 秦越>《夜晚》"));
     }
 
     proptest! {

@@ -4,6 +4,13 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 
 ## [Unreleased]
 
+### Added
+- Thêm `export_spk_utt_txt_vtt` trong `core-qa` để chuyển trực tiếp schema `SPK|UTT|TXT` sang WebVTT, giữ thoại `line:90%`, caption `line:20%` và voice tag khi có speaker ID xác định.
+- Bổ sung unit test cho voice tag, timestamp/position WebVTT và ký tự `|` trong thoại.
+
+### Changed
+- Chuyển đổi schema trong `core-types` phân biệt rõ `sub` (`line:90%`) và `cap` (`line:20%`), đồng thời không làm mất UTT không trùng với TXT caption.
+
 ### Fixed
 - Đồng nhất `tokenizers` không dùng feature `esaxx_fast`/CRT tĩnh trên MSVC, tránh xung đột `/MT` và `/MD` với `ort-sys`.
 - Sửa bridge freeze của `core-demux` để không làm mất mẫu và điều chỉnh thời gian attack ducking để giữ đúng độ dài/điều kiện kiểm thử.
