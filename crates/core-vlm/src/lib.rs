@@ -795,6 +795,7 @@ pub async fn translate_scene_with_qa(
                 vi_text,
                 vtt_settings: raw.vtt_settings.clone(),
                 cps,
+                speech_mode: Some(format!("{:?}", raw.speech_mode).to_lowercase()),
             }
         })
         .collect();

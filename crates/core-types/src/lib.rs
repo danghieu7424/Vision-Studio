@@ -140,4 +140,243 @@ pub struct FinalSubtitleCue {
     pub vi_text: String,
     pub vtt_settings: Option<String>,
     pub cps: f32,
+    /// Model-reported speech mode used by downstream ASS styling.
+    #[serde(default)]
+    pub speech_mode: Option<String>,
+}
+
+/// A speaker declaration from the line-oriented multimodal model output.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpkRecord {
+    pub speaker_id: String,
+    pub visual_desc: String,
+    pub vocal_desc: String,
+}
+
+/// An utterance record from `UTT|t0|t1|speaker|mode|confidence|text`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UttRecord {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub speaker_id: String,
+    pub speech_mode: String,
+    pub confidence: String,
+    pub text: String,
+}
+
+/// On-screen text from `TXT|t0|t1|kind|text`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TxtRecord {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub kind: String,
+    pub text: String,
+}
+
+/// Parsed model output for one multimodal chunk.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpkUttTxtChunk {
+    pub speakers: Vec<SpkRecord>,
+    pub utterances: Vec<UttRecord>,
+    pub screen_texts: Vec<TxtRecord>,
+}
+
+fn parse_timestamp_ms(value: &str) -> Result<u64, String> {
+    let value = value.trim();
+    let parts: Vec<&str> = value.split(':').collect();
+    let seconds = if parts.len() == 3 {
+        let hours = parts[0]
+            .parse::<u64>()
+            .map_err(|_| format!("invalid timestamp: {value}"))?;
+        let minutes = parts[1]
+            .parse::<u64>()
+            .map_err(|_| format!("invalid timestamp: {value}"))?;
+        let seconds = parts[2]
+            .parse::<f64>()
+            .map_err(|_| format!("invalid timestamp: {value}"))?;
+        hours as f64 * 3600.0 + minutes as f64 * 60.0 + seconds
+    } else if parts.len() == 2 {
+        let minutes = parts[0]
+            .parse::<u64>()
+            .map_err(|_| format!("invalid timestamp: {value}"))?;
+        let seconds = parts[1]
+            .parse::<f64>()
+            .map_err(|_| format!("invalid timestamp: {value}"))?;
+        minutes as f64 * 60.0 + seconds
+    } else {
+        value
+            .parse::<f64>()
+            .map_err(|_| format!("invalid timestamp: {value}"))?
+    };
+    if !seconds.is_finite() || seconds < 0.0 {
+        return Err(format!("invalid timestamp: {value}"));
+    }
+    Ok((seconds * 1000.0).round() as u64)
+}
+
+/// Parse line-oriented `SPK|...`, `UTT|...`, and `TXT|...` output.
+/// The final text field is protected with `splitn`, so embedded pipes are preserved.
+pub fn parse_spk_utt_txt(raw: &str) -> Result<SpkUttTxtChunk, String> {
+    let mut output = SpkUttTxtChunk::default();
+    for (line_number, line) in raw.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("SPK|") {
+            let fields: Vec<&str> = rest.splitn(3, '|').collect();
+            if fields.len() != 3 || fields.iter().any(|field| field.is_empty()) {
+                return Err(format!("line {}: invalid SPK row", line_number + 1));
+            }
+            output.speakers.push(SpkRecord {
+                speaker_id: fields[0].into(),
+                visual_desc: fields[1].into(),
+                vocal_desc: fields[2].into(),
+            });
+        } else if let Some(rest) = line.strip_prefix("UTT|") {
+            let fields: Vec<&str> = rest.splitn(6, '|').collect();
+            if fields.len() != 6 {
+                return Err(format!("line {}: invalid UTT row", line_number + 1));
+            }
+            let start_ms = parse_timestamp_ms(fields[0])?;
+            let end_ms = parse_timestamp_ms(fields[1])?;
+            if end_ms <= start_ms {
+                return Err(format!(
+                    "line {}: UTT t1 must be greater than t0",
+                    line_number + 1
+                ));
+            }
+            output.utterances.push(UttRecord {
+                start_ms,
+                end_ms,
+                speaker_id: fields[2].into(),
+                speech_mode: fields[3].into(),
+                confidence: fields[4].into(),
+                text: fields[5].into(),
+            });
+        } else if let Some(rest) = line.strip_prefix("TXT|") {
+            let fields: Vec<&str> = rest.splitn(4, '|').collect();
+            if fields.len() != 4 {
+                return Err(format!("line {}: invalid TXT row", line_number + 1));
+            }
+            let start_ms = parse_timestamp_ms(fields[0])?;
+            let end_ms = parse_timestamp_ms(fields[1])?;
+            if end_ms <= start_ms {
+                return Err(format!(
+                    "line {}: TXT t1 must be greater than t0",
+                    line_number + 1
+                ));
+            }
+            output.screen_texts.push(TxtRecord {
+                start_ms,
+                end_ms,
+                kind: fields[2].into(),
+                text: fields[3].into(),
+            });
+        } else {
+            return Err(format!("line {}: unknown record prefix", line_number + 1));
+        }
+    }
+    Ok(output)
+}
+
+impl SpkUttTxtChunk {
+    /// Convert model records to subtitle cues. TXT rows are preferred; UTT rows fill gaps.
+    pub fn to_final_subtitle_cues(&self) -> Vec<FinalSubtitleCue> {
+        let mut rows: Vec<(u64, u64, String, String, Option<String>, Option<String>)> = self
+            .screen_texts
+            .iter()
+            .filter(|row| row.kind != "ignore")
+            .map(|row| {
+                let utterance = self
+                    .utterances
+                    .iter()
+                    .find(|utt| utt.start_ms < row.end_ms && row.start_ms < utt.end_ms);
+                (
+                    row.start_ms,
+                    row.end_ms,
+                    utterance
+                        .map(|utt| utt.speaker_id.clone())
+                        .unwrap_or_else(|| "UNKNOWN".into()),
+                    row.text.clone(),
+                    utterance.map(|utt| utt.speech_mode.clone()),
+                    (row.kind == "cap").then(|| "line:20%".into()),
+                )
+            })
+            .collect();
+        if rows.is_empty() {
+            rows = self
+                .utterances
+                .iter()
+                .map(|utt| {
+                    (
+                        utt.start_ms,
+                        utt.end_ms,
+                        utt.speaker_id.clone(),
+                        utt.text.clone(),
+                        Some(utt.speech_mode.clone()),
+                        None,
+                    )
+                })
+                .collect();
+        }
+        rows.sort_by_key(|row| row.0);
+        rows.into_iter()
+            .enumerate()
+            .map(
+                |(index, (start_ms, end_ms, speaker_id, text, speech_mode, vtt_settings))| {
+                    FinalSubtitleCue {
+                        id: index + 1,
+                        start_ms,
+                        end_ms,
+                        speaker_id,
+                        listener_id: "LISTENER".into(),
+                        origin_text: text.clone(),
+                        vi_text: text,
+                        vtt_settings,
+                        cps: 0.0,
+                        speech_mode,
+                    }
+                },
+            )
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod spk_utt_txt_tests {
+    use super::{SpkUttTxtChunk, parse_spk_utt_txt};
+
+    #[test]
+    fn parses_schema_and_embedded_pipes() {
+        let parsed = parse_spk_utt_txt("SPK|S1|blue|warm\nUTT|00:00:01.000|00:00:02.500|S1|oral|0.9|hello | world\nTXT|00:00:01.000|00:00:02.500|sub|hello | world").unwrap();
+        assert_eq!(parsed.speakers[0].speaker_id, "S1");
+        assert_eq!(parsed.utterances[0].text, "hello | world");
+        assert_eq!(parsed.screen_texts[0].text, "hello | world");
+        assert_eq!(parsed.utterances[0].start_ms, 1000);
+        assert_eq!(parsed.utterances[0].end_ms, 2500);
+    }
+
+    #[test]
+    fn converts_txt_without_duplicate_utt_cues() {
+        let parsed = parse_spk_utt_txt("SPK|S1|unknown|unknown\nUTT|00:00:01.000|00:00:02.000|S1|monologue|unknown|thought\nTXT|00:00:01.000|00:00:02.000|sub|thought").unwrap();
+        let cues = parsed.to_final_subtitle_cues();
+        assert_eq!(cues.len(), 1);
+        assert_eq!(cues[0].speech_mode.as_deref(), Some("monologue"));
+    }
+
+    #[test]
+    fn parses_v01_prediction_fixture_shape() {
+        let fixture = "SPK|S01|unknown|unknown\nUTT|00:00:01.000|00:00:03.700|S01|unknown|unknown|并且无微不至的照顾了我四年\nTXT|00:00:01.000|00:00:03.700|sub|并且无微不至的照顾了我四年";
+        let parsed = parse_spk_utt_txt(fixture).unwrap();
+        assert_eq!(parsed.speakers.len(), 1);
+        assert_eq!(parsed.utterances[0].end_ms, 3700);
+        assert_eq!(parsed.to_final_subtitle_cues().len(), 1);
+    }
+
+    #[test]
+    fn rejects_non_increasing_timestamp() {
+        assert!(parse_spk_utt_txt("UTT|00:00:02.000|00:00:01.000|S1|oral|low|bad").is_err());
+        let _: SpkUttTxtChunk = Default::default();
+    }
 }

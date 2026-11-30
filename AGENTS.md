@@ -8,6 +8,11 @@ This repository uses milestone-based delivery. At every completed milestone:
 
 Training runs must not be started without an explicit request. A failed evaluator does not erase a completed checkpoint; save artifacts before evaluation whenever possible.
 
+## Inference architecture
+
+- Kaggle GPU T4 is the execution target for Qwen training and batch multimodal inference.
+- The local machine (GeForce GT 710, 1 GiB VRAM) does not run PyTorch/CUDA inference; it only performs Rust post-processing through `core-types`, `core-vlm`, and `core-qa`.
+
 ## Kaggle operation
 
 - Keep Kaggle credentials only at `%USERPROFILE%\\.kaggle\\kaggle.json`; never commit or print the token.

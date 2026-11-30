@@ -298,6 +298,53 @@ pub fn export_srt(cues: &[FinalSubtitleCue], max_line_chars: usize) -> String {
     out
 }
 
+/// Export Advanced SubStation Alpha with deterministic styles for speech modes and captions.
+pub fn export_ass(cues: &[FinalSubtitleCue], max_line_chars: usize) -> String {
+    let mut out = String::from(
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\n\n[ V4+ Styles ]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Oral,Arial,48,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,0,2,60,60,42,1\nStyle: Monologue,Arial,48,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,0,1,0,0,100,100,0,0,1,2,0,2,60,60,42,1\nStyle: Telepathy,Arial,48,&H00FFFFB0,&H00FFFFB0,&H00000000,&H80000000,0,1,0,0,100,100,0,0,1,2,0,2,60,60,42,1\nStyle: Caption,Arial,42,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,0,8,60,60,36,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+    );
+    for cue in cues {
+        let style = if cue.vtt_settings.as_deref() == Some("line:20%") {
+            "Caption"
+        } else {
+            match cue
+                .speech_mode
+                .as_deref()
+                .map(str::to_ascii_lowercase)
+                .as_deref()
+            {
+                Some("monologue") => "Monologue",
+                Some("telepathy") => "Telepathy",
+                _ => "Oral",
+            }
+        };
+        let text = wrap_two_lines(&cue.vi_text, max_line_chars)
+            .replace('\n', "\\N")
+            .replace('{', "\\{")
+            .replace('}', "\\}");
+        let _ = writeln!(
+            out,
+            "Dialogue: 0,{},{},{},{},0,0,0,,{}",
+            ass_timestamp(cue.start_ms),
+            ass_timestamp(cue.end_ms),
+            style,
+            cue.speaker_id,
+            text
+        );
+    }
+    out
+}
+
+fn ass_timestamp(ms: u64) -> String {
+    format!(
+        "{}:{:02}:{:02}.{:02}",
+        ms / 3_600_000,
+        (ms / 60_000) % 60,
+        (ms / 1_000) % 60,
+        (ms % 1_000) / 10
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -375,6 +422,52 @@ mod tests {
             PronounLinter::validate_cue(&graph, &raw, &untranslated),
             Err(QaLintError::UntranslatedChinese(1))
         ));
+    }
+
+    #[test]
+    fn exports_ass_styles_for_speech_modes_and_captions() {
+        let cues = vec![
+            FinalSubtitleCue {
+                id: 1,
+                start_ms: 1000,
+                end_ms: 2500,
+                speaker_id: "S1".into(),
+                listener_id: "LISTENER".into(),
+                origin_text: "原文".into(),
+                vi_text: "Lời thoại".into(),
+                vtt_settings: None,
+                cps: 0.0,
+                speech_mode: Some("oral".into()),
+            },
+            FinalSubtitleCue {
+                id: 2,
+                start_ms: 3000,
+                end_ms: 4500,
+                speaker_id: "S1".into(),
+                listener_id: "LISTENER".into(),
+                origin_text: "原文".into(),
+                vi_text: "Suy nghĩ".into(),
+                vtt_settings: None,
+                cps: 0.0,
+                speech_mode: Some("monologue".into()),
+            },
+            FinalSubtitleCue {
+                id: 3,
+                start_ms: 5000,
+                end_ms: 6500,
+                speaker_id: "UNKNOWN".into(),
+                listener_id: "LISTENER".into(),
+                origin_text: "招式".into(),
+                vi_text: "Chiêu thức".into(),
+                vtt_settings: Some("line:20%".into()),
+                cps: 0.0,
+                speech_mode: None,
+            },
+        ];
+        let ass = export_ass(&cues, 38);
+        assert!(ass.contains("Dialogue: 0,0:00:01.00,0:00:02.50,Oral"));
+        assert!(ass.contains("Dialogue: 0,0:00:03.00,0:00:04.50,Monologue"));
+        assert!(ass.contains("Dialogue: 0,0:00:05.00,0:00:06.50,Caption"));
     }
 
     proptest! {
