@@ -1,19 +1,41 @@
 [meta]
 genre_id = "urban_guardian_romance"
 display_name = "Đô Thị Hiện Đại / Đại Thúc - Thiếu Nữ / Thanh Xuân"
-style_guide = "Văn phong hiện đại, tự nhiên, giàu cảm xúc. Bám sát sự chuyển biến xưng hô theo từng giai đoạn tâm lý: giai đoạn mới quen dùng 'anh - em'; khi nữ chính đề phòng/chất vấn dùng 'tôi - anh'; sau khi chính thức chốt danh xưng 'chú - cháu' (tập 1) thì giữ nhất quán 'chú - cháu' trong giao tiếp đời thường, chỉ chuyển sang 'chú - em' hoặc 'anh - em' ở các tập sau khi phát sinh tình cảm. Tuyệt đối không dùng từ ngữ cổ trang."
+style_guide = "Văn phong hiện đại, trẻ trung, gần gũi và giàu cảm xúc. Sử dụng linh hoạt trục xưng hô 'chú/anh - em/nhóc' theo đúng tâm lý cảnh phim: giai đoạn mới quen dùng 'anh - em' (lịch sự) hoặc 'anh - nhóc' (trêu nhẹ); khi nữ chính đề phòng/chất vấn dùng 'tôi - anh'; sau khi nữ chính chốt gọi 'chú' (tập 1), chuyển sang cặp 'chú - em' hoặc 'chú - nhóc' (nam chính) và 'em - chú' (nữ chính) để giữ sự mềm mại, tránh cảm giác chú-cháu ruột quá già dặn. Tuyệt đối không dùng từ ngữ cổ trang."
 
 [default_archetypes]
-"Tần Việt -> Giang Tiểu Ái (trước khi chốt gọi chú)" = { self = ["anh"], target = ["em"], forbidden = ["tôi", "con", "ta", "ngươi", "nàng"] }
-"Tần Việt -> Giang Tiểu Ái (sau khi chốt gọi chú)" = { self = ["chú"], target = ["cháu", "Tiểu Ái"], forbidden = ["tôi", "con", "cậu", "anh", "ta"] }
+"Tần Việt -> Giang Tiểu Ái (trước khi chốt gọi chú)" = { self = ["anh"], target = ["em", "nhóc", "Tiểu Ái"], forbidden = ["tôi", "con", "cháu", "ta", "ngươi", "nàng"] }
+"Tần Việt -> Giang Tiểu Ái (sau khi chốt gọi chú)" = { self = ["chú"], target = ["em", "nhóc", "Tiểu Ái"], forbidden = ["tôi", "con", "cháu", "cậu", "ta"] }
 "Giang Tiểu Ái -> Tần Việt (mới gặp, nhờ giúp đỡ)" = { self = ["em"], target = ["anh"], forbidden = ["tôi", "cậu", "thiếp", "chàng"] }
 "Giang Tiểu Ái -> Tần Việt (đề phòng, chất vấn)" = { self = ["tôi"], target = ["anh"], forbidden = ["cậu", "mày", "ngươi"] }
-"Giang Tiểu Ái -> Tần Việt (sau khi chốt gọi chú)" = { self = ["cháu"], target = ["chú"], forbidden = ["tôi", "cậu", "anh", "em"] }
+"Giang Tiểu Ái -> Tần Việt (sau khi chốt gọi chú)" = { self = ["em"], target = ["chú"], forbidden = ["tôi", "cháu", "cậu", "anh"] }
 "Tần Việt -> Giang Nhược Tuyết (Bạch nguyệt quang)" = { self = ["em", "tôi"], target = ["chị", "chị ấy"], forbidden = ["nàng", "thiếp", "tỷ"] }
 "Tần Việt -> Chú Trương (Chủ quán mì)" = { self = ["cháu"], target = ["chú Trương", "chú"], forbidden = ["tôi", "ta"] }
 "Chú Trương -> Tần Việt" = { self = ["chú"], target = ["Tiểu Việt", "cháu"], forbidden = ["cậu", "ngươi"] }
 "Dì họ -> Tần Việt" = { self = ["dì"], target = ["Tiểu Việt", "cháu"], forbidden = ["cô", "chị", "anh"] }
 "Tần Việt -> Dì họ" = { self = ["cháu"], target = ["dì"], forbidden = ["tôi", "em"] }
+# Bổ sung vào [default_archetypes]
+"Tần Việt <-> Lâm Lan (bạn học đại học kiêm sếp, 28 tuổi)" = { self = ["tôi"], target = ["cậu"], forbidden = ["chú", "anh", "em", "cháu"] }
+"Tần Việt -> Nhân viên công ty (Tiểu Lý)" = { self = ["tôi"], target = ["Tiểu Lý", "cô"], forbidden = ["chú", "anh"] }
+"Nhân viên công ty (Tiểu Lý) -> Tần Việt" = { self = ["tớ", "em"], target = ["anh Việt"], forbidden = ["chú", "cậu"] }
+"Giang Tiểu Ái <-> Bạn cùng bàn (18 tuổi)" = { self = ["tớ"], target = ["cậu"], forbidden = ["cháu", "chú", "em", "chị"] }
+"Giang Tiểu Ái -> Mẹ bạn cùng bàn" = { self = ["cháu"], target = ["cô"], forbidden = ["em", "tôi"] }
+"Tần Việt <-> Cô giáo chủ nhiệm (cô Lưu)" = { self = ["tôi"], target = ["cô", "anh"], forbidden = ["chú", "em", "cháu"] }
+# Bổ sung vào [default_archetypes]
+"Giang Tiểu Ái <-> Bạn học nam cùng lớp (18 tuổi)" = { self = ["tớ"], target = ["cậu"], forbidden = ["em", "anh", "chú", "cháu"] }
+"Bảo vệ trường -> Giang Tiểu Ái" = { self = ["chú", "bác"], target = ["em", "cháu"], forbidden = ["cậu", "mày"] }
+"Giang Tiểu Ái -> Bảo vệ trường" = { self = ["em", "cháu"], target = ["chú", "bác"], forbidden = ["tôi", "cậu"] }
+"Nữ sinh bắt nạt -> Giang Tiểu Ái" = { self = ["tao"], target = ["mày"], forbidden = ["tớ", "cậu", "chị", "em"] }
+"Giang Nhược Tuyết -> Tần Việt (hồi ức lúc 6 tuổi)" = { self = ["chị"], target = ["em"], forbidden = ["chú", "cháu", "tôi"] }
+# Bổ sung vào [default_archetypes]
+"Tần Việt -> Nhân viên cửa hàng / Thu ngân / Phục vụ (nữ trẻ)" = { self = ["tôi"], target = ["cô", "em"], forbidden = ["anh", "chú", "mày"] }
+"Nhân viên cửa hàng / Thu ngân -> Tần Việt" = { self = ["em"], target = ["anh"], forbidden = ["chú", "ông", "cậu"] }
+"Hai cô gái bàn bên ở quán ăn <-> Nhau" = { self = ["tớ"], target = ["cậu"], forbidden = ["tao", "mày", "em", "chị"] }
+"Cô gái xin WeChat -> Tần Việt" = { self = ["em"], target = ["anh", "anh đẹp trai"], forbidden = ["chú", "cậu"] }
+"Tần Việt -> Cô gái xin WeChat" = { self = ["tôi"], target = ["cô"], forbidden = ["anh", "chú", "em"] }
+"Tần Việt (hồi ức lúc 6 tuổi) -> Giang Nhược Tuyết" = { self = ["em"], target = ["chị"], forbidden = ["cháu", "tôi", "cô"] }
+# Bổ sung vào [default_archetypes]
+"Tần Việt (đọc bình luận mạng trên điện thoại)" = { self = ["tôi"], target = ["bạn trai", "chồng"], forbidden = ["em", "chú", "cháu"] }
 
 [glossary]
 "秦越" = "Tần Việt"
@@ -27,6 +49,14 @@ style_guide = "Văn phong hiện đại, tự nhiên, giàu cảm xúc. Bám sá
 "白月光" = "Bạch nguyệt quang"
 "邻家姐姐" = "Chị hàng xóm"
 "楼下牛肉面馆" = "Quán mì bò dưới lầu"
+"林澜" = "Lâm Lan"
+"林总" = "Tổng giám đốc Lâm"
+"小越越" = "Tiểu Việt Việt"
+"死木头" = "Tên đầu gỗ / Đồ đầu gỗ"
+"小李" = "Tiểu Lý"
+"越哥" = "Anh Việt"
+"刘老师" = "Thầy Lưu"
+"家长会" = "Họp phụ huynh"
 
 [asr_homophone_traps]
 "江筱爱" = "Giang Tiểu Ái (không dịch thành Giang Tiêu Ái hay Giang Hiểu Ái; tên gọi tắt là Tiểu Ái)."
