@@ -109,4 +109,5 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 - Added Kaggle kernel metadata and a GPU-0 smoke-inference runner; the pushed kernel was still `QUEUED` after the 45-second polling limit.
 - Corrected the Kaggle kernel metadata slug and pushed smoke-test version 2 after the previous queued run was cancelled.
 - Published the patched training/inference scripts and v0.1 Kaggle configuration into the private multimodal dataset for direct execution in Kaggle Draft Session.
+- Accepted Kaggle v0.1 pilot artifact: 6 epochs completed on 24/22 samples, train loss 0.045748, validation loss 0.114508, and schema-valid rate 5/5. Added recovered metrics and automatic timestamped adapter resolution for local inference.
 

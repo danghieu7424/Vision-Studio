@@ -22,6 +22,18 @@ from peft import PeftModel
 from transformers import BitsAndBytesConfig, Qwen2_5OmniProcessor, Qwen2_5OmniThinkerForConditionalGeneration
 from qwen_omni_utils import process_mm_info
 
+def resolve_adapter(path: Path) -> Path:
+    if (path / "adapter_model.safetensors").exists():
+        return path
+    candidates = sorted(
+        (child for child in path.iterdir() if child.is_dir() and (child / "adapter_model.safetensors").exists()),
+        key=lambda child: child.name,
+        reverse=True,
+    ) if path.is_dir() else []
+    if candidates:
+        return candidates[0]
+    raise FileNotFoundError(f"No adapter_model.safetensors found under {path}")
+
 
 def main() -> int:
     parser = argparse.ArgumentParser()
@@ -34,8 +46,7 @@ def main() -> int:
     prev_state = Path(args.prev_state).read_text(encoding="utf-8") if Path(args.prev_state).exists() else args.prev_state
     if not args.video.exists() or not args.audio.exists():
         raise FileNotFoundError(f"Missing media: {args.video} / {args.audio}")
-    if not args.adapter.exists():
-        raise FileNotFoundError(f"Missing LoRA adapter: {args.adapter}")
+    args.adapter = resolve_adapter(args.adapter)
     if not torch.cuda.is_available():
         raise RuntimeError("CUDA is required for the 4-bit inference path")
 
