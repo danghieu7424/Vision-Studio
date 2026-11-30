@@ -8,4 +8,5 @@ models/
 frontend/node_modules/
 graphify-out/
 node_modules/
+__pycache__/
 *.env
