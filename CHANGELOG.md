@@ -6,7 +6,7 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 
 ### Added
 - Reworked v0.3 dataset preparation to assign episode-local `S01`, `S02`, ... IDs by first speaker appearance, carry previous-chunk speaker state, and reserve chronological EP06 data for blind testing.
-- Prepared the v0.3 local multimodal dataset across EP01-EP06: 121 chunks with a deterministic 97 train / 24 validation split, fixed S01-S07 mapping, and per-chunk M01-M03 side-character IDs with English role descriptors.
+- Versioned the private Kaggle v0.3 dataset with 121 media-backed chunks: 82 train / 21 validation from EP01-EP05 and 18 chronological blind-test chunks from EP06.
 - Added v0.3 preparation and validation scripts with safe handling for unvoiced `line:90%` subtitle cues as `TXT|...|sub|...`.
 - Prepared v0.2 data from EP01-EP03: 67 chunks, fixed seed, 54 train / 13 validation, and all 10 speakers mapped.
 - Published the v0.2 EP01-EP03 dataset files and Kaggle Draft configuration with 54 train / 13 validation samples and output directory `v0.2-ep01-03`.

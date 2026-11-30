@@ -9,4 +9,5 @@ frontend/node_modules/
 graphify-out/
 node_modules/
 __pycache__/
+kaggle_runner/metadata_check*/
 *.env

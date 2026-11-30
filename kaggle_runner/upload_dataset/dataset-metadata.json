@@ -1,9 +1,9 @@
 {
-  "title": "vision-sub-studio multimodal 67 chunks",
+  "title": "vision-sub-studio multimodal v0.3",
   "id": "danghieu74/vision-sub-studio-multimodal",
   "private": true,
   "isPrivate": true,
   "licenses": [{"name": "CC0-1.0"}],
-  "description": "Private multimodal subtitle chunks for vision-sub-studio: 24 train, 22 validation, 21 test, plus Phase B adapter for smoke inference.",
-  "keywords": ["video", "audio", "subtitle", "qwen2.5-omni"]
+  "description": "Private v0.3 multimodal subtitle chunks: 82 train and 21 validation samples from EP01-EP05, plus 18 chronological blind-test samples from EP06.",
+  "keywords": ["video", "audio"]
 }
