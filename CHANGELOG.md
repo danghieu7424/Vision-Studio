@@ -107,4 +107,5 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 - Patched Phase B evaluation to use the dataset media root and save the model/processor before evaluator execution.
 - Added private Kaggle dataset packaging for 67 multimodal chunks and the Phase B adapter.
 - Added Kaggle kernel metadata and a GPU-0 smoke-inference runner; the pushed kernel was still `QUEUED` after the 45-second polling limit.
+- Corrected the Kaggle kernel metadata slug and pushed smoke-test version 2 after the previous queued run was cancelled.
 
