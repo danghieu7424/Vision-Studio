@@ -7,6 +7,8 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 ### Added
 - Prepared v0.2 data from EP01-EP03: 67 chunks, fixed seed, 54 train / 13 validation, and all 10 speakers mapped.
 - Published the v0.2 EP01-EP03 dataset files and Kaggle Draft configuration with 54 train / 13 validation samples and output directory `v0.2-ep01-03`.
+- Accepted the v0.2 Kaggle artifact: 6 epochs on 54/13 samples, train loss `0.030811`, validation loss `0.100653`, schema-valid rate `5/5`, and sample peak VRAM `9.713 GiB`.
+- Exported a v0.2 sample prediction to WebVTT with the `S01`/`S02` character map (`秦越`/`江筱爱`) and voice tags.
 - Thêm `export_spk_utt_txt_vtt` trong `core-qa` để chuyển trực tiếp schema `SPK|UTT|TXT` sang WebVTT, giữ thoại `line:90%`, caption `line:20%` và voice tag khi có speaker ID xác định.
 - Bổ sung unit test cho voice tag, timestamp/position WebVTT và ký tự `|` trong thoại.
 
