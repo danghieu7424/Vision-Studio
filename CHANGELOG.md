@@ -5,6 +5,7 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 ## [Unreleased]
 
 ### Added
+- Prepared v0.4 training configuration with an unmasked Qwen EOS token appended to every supervised target, explicit greedy/EOS inference, and output directory `v0.4-ep01-05`.
 - Diagnosed v0.3 blind EP06 failure: training targets use stable `S01`-style IDs, while the runner prompt diverged from `train.py`; `train.py` also omitted EOS from supervised targets, so generation had no learned stop boundary. The runner now matches the training prompt and explicitly uses greedy decoding plus tokenizer EOS/PAD IDs; the existing adapter is not republished because it requires a v0.4 retrain after the EOS fix.
 - Evaluated v0.3 blind EP06 inference: all 18 chunks were marked schema-invalid; generated text contained malformed `SPK`/`UTT`/`TXT` rows, prompt leakage, and truncation. A best-effort Rust stitch produced `EP06_pred.vtt` after filtering parseable rows, but it is not a passing model evaluation.
 - Published the lightweight private Kaggle dataset `danghieu74/vision-sub-studio-v03-adapter` containing the v0.3 adapter, tokenizer/processor files, and blind EP06 inference runner without re-uploading media.

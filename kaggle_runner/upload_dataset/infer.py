@@ -65,7 +65,13 @@ def main() -> int:
     with torch.inference_mode():
         inputs = processor(text=text, audio=audios, images=images, videos=videos, fps=1.0, min_pixels=128 * 128, max_pixels=256 * 256, return_tensors="pt", padding=True).to(model.device)
         prompt_len = inputs["input_ids"].shape[1]
-        generated = model.generate(**inputs, max_new_tokens=768)
+        generated = model.generate(
+            **inputs,
+            max_new_tokens=768,
+            do_sample=False,
+            eos_token_id=processor.tokenizer.eos_token_id,
+            pad_token_id=processor.tokenizer.pad_token_id or processor.tokenizer.eos_token_id,
+        )
     print(processor.batch_decode(generated[:, prompt_len:], skip_special_tokens=True)[0].strip())
     return 0
 

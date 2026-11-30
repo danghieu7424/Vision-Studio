@@ -88,6 +88,12 @@ def make_inputs(row: dict[str, Any], root: Path, processor: Any, tokenizer: Any,
     prompt_len = batch["input_ids"].shape[1]
     if with_target:
         target_ids = tokenizer(str(row["target"]), add_special_tokens=False, return_tensors="pt")["input_ids"].to(device)
+        eos_id = tokenizer.eos_token_id
+        if eos_id is None:
+            raise ValueError("Qwen tokenizer has no eos_token_id; cannot build a bounded target")
+        if target_ids.numel() == 0 or int(target_ids[0, -1].item()) != int(eos_id):
+            eos = torch.tensor([[eos_id]], dtype=target_ids.dtype, device=device)
+            target_ids = torch.cat([target_ids, eos], dim=1)
         batch["input_ids"] = torch.cat([batch["input_ids"], target_ids], dim=1)
         batch["attention_mask"] = torch.cat([batch["attention_mask"], torch.ones_like(target_ids)], dim=1)
         batch["labels"] = torch.cat([torch.full((1, prompt_len), -100, dtype=torch.long, device=device), target_ids], dim=1)
