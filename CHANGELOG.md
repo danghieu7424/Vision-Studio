@@ -7,6 +7,7 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 ### Added
 - Added 23 label-free visual/vocal speaker profiles covering every normalized character label found in EP01-EP06.
 - Rebuilt the v0.5 dataset with 121 media-backed chunks (82 train / 21 validation / 18 blind-test); validation confirms all 229 `SPK` records use mapped descriptions and all 23 source labels are covered.
+- Published the v0.5 payload to the private Kaggle dataset; Kaggle reports `ready`, and remote listing confirms the train/validation/test manifests, training/inference scripts, config, and media are present.
 - Added the read-only `evaluate_ep06_v04.py` check: EP06 text CER `14.77%`, SequenceMatcher similarity `92.04%`, and speaker attribution `39/75` (`52.00%`) after anchoring IDs to their first overlapping labeled cue; only 69/75 predicted dialogue cues overlap a reference cue, and 0/75 IDs satisfy the strict ID format.
 - Accepted v0.4 training and blind EP06 artifacts: 6-epoch train loss `0.168857 -> 0.027514`, validation loss `0.091142`, evaluator schema `5/5`, and peak VRAM `9.804 GiB`; the legacy permissive validator marked `18/18` chunks schema-valid, but the output used single-character IDs `S`/`A` and fails the strict speaker-ID rule.
 - Generated the Rust-stitched v0.4 artifact `EP06_pred.vtt`; invalid zero-duration `UTT`/`TXT` rows were excluded before parsing, while the regex group-index fix was synchronized to both blind runners.
