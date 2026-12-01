@@ -1,0 +1,94 @@
+{
+  "秦越": {
+    "visual_desc": "Adult male lead, apparent age 25-35; short dark hair and casual shirts across scenes.",
+    "vocal_desc": "Male-sounding low-mid register; estimated median F0 about 123 Hz."
+  },
+  "江筱爱": {
+    "visual_desc": "Young woman, apparent age 18-22; long dark hair, school and casual outfits; central female role.",
+    "vocal_desc": "Female-sounding high register; estimated median F0 about 256 Hz."
+  },
+  "餐厅老板": {
+    "visual_desc": "Adult man, apparent age 30-50; light work shirt/apron behind a noodle counter.",
+    "vocal_desc": "Mid register; estimated median F0 about 188 Hz from sampled lines."
+  },
+  "小艾阿姨": {
+    "visual_desc": "Adult female relative role; speaker is off-screen in the sampled scene, so clothing and age are not visually verified.",
+    "vocal_desc": "Mid-high register; estimated median F0 about 215 Hz."
+  },
+  "同事_1": {
+    "visual_desc": "Adult woman, apparent age 20-35; light blouse in an office setting.",
+    "vocal_desc": "Mid-high register; estimated median F0 about 212 Hz."
+  },
+  "小李": {
+    "visual_desc": "Young adult woman, apparent age 20-30; long dark hair and a light office top.",
+    "vocal_desc": "Mid-high register; estimated median F0 about 217 Hz."
+  },
+  "林澜": {
+    "visual_desc": "Adult woman, apparent age 20-35; dark hair and casual clothing in the sampled scene.",
+    "vocal_desc": "High-mid register; estimated median F0 about 243 Hz."
+  },
+  "Bạn cùng bàn": {
+    "visual_desc": "Teenage girl, apparent age 16-20; dark school uniform with a light shirt.",
+    "vocal_desc": "High register; estimated median F0 about 246 Hz."
+  },
+  "Mẹ bạn cùng bàn": {
+    "visual_desc": "Adult woman, apparent age 35-50; light casual top in a school-parent scene.",
+    "vocal_desc": "Mid register; estimated median F0 about 199 Hz."
+  },
+  "Cô giáo": {
+    "visual_desc": "Adult woman, apparent age 25-40; brown blazer and light blouse in a classroom.",
+    "vocal_desc": "Mid register; estimated median F0 about 211 Hz."
+  },
+  "Bạn nam cùng lớp": {
+    "visual_desc": "School-age male classmate, apparent age 16-20 by role; school uniform is visible, but the speaker's face is not clear in the sampled shot.",
+    "vocal_desc": "Low-mid register; estimated median F0 about 147 Hz from a short sample."
+  },
+  "Bác bảo vệ": {
+    "visual_desc": "Middle-aged male security guard, apparent age 40-60; dark outerwear in an outdoor school scene.",
+    "vocal_desc": "Mid register; estimated median F0 about 210 Hz from a short sample."
+  },
+  "Một bạn nữ trong trường": {
+    "visual_desc": "Teenage or young adult woman, apparent age 16-20; dark school clothing in a student scene.",
+    "vocal_desc": "High register; estimated median F0 about 248 Hz."
+  },
+  "Một bạn nữ khác trong trường": {
+    "visual_desc": "Teenage or young adult woman, apparent age 16-20; light school shirt in a student scene.",
+    "vocal_desc": "High register; estimated median F0 about 307 Hz from a short sample."
+  },
+  "Nữ nhân viên cửa hàng quần áo": {
+    "visual_desc": "Young adult woman, apparent age 20-35; light outfit in an apparel-store scene.",
+    "vocal_desc": "High register; estimated median F0 about 262 Hz."
+  },
+  "Nữ nhân viên thu ngân cửa hàng quần áo": {
+    "visual_desc": "Adult woman, apparent age 20-40; pink zip jacket at a checkout counter.",
+    "vocal_desc": "High register; estimated median F0 about 279 Hz."
+  },
+  "Nhân viên phục vụ": {
+    "visual_desc": "Adult woman, apparent age 20-40; light shirt and dark apron in a restaurant.",
+    "vocal_desc": "High register; estimated median F0 about 271 Hz from a short sample."
+  },
+  "Một vị khách nữ 1": {
+    "visual_desc": "Young adult woman, apparent age 20-35; light dress in an indoor dining scene.",
+    "vocal_desc": "High-mid register; estimated median F0 about 240 Hz."
+  },
+  "Một vị khách nữ 2": {
+    "visual_desc": "Young adult woman, apparent age 20-35; dark hair and casual indoor clothing.",
+    "vocal_desc": "Mid register; estimated median F0 about 204 Hz."
+  },
+  "Một cô gái mua hàng trong siêu thị": {
+    "visual_desc": "Young adult female shopper, apparent age 18-30; the speaker is not clearly identifiable in the sampled supermarket shot.",
+    "vocal_desc": "High register; estimated median F0 about 253 Hz."
+  },
+  "Nhân viên thu ngân": {
+    "visual_desc": "Adult-looking cashier, apparent age 20-35; short dark hair and a pale striped shirt behind the counter.",
+    "vocal_desc": "High-mid register; estimated median F0 about 249 Hz."
+  },
+  "Giọng của một người dùng 1": {
+    "visual_desc": "Voice-over/user role represented by phone text; no face, age, or clothing is visible.",
+    "vocal_desc": "Mid register; estimated median F0 about 205 Hz in the voice-over sample."
+  },
+  "Giọng của một người dùng 2": {
+    "visual_desc": "Voice-over/user role represented by phone text; no face, age, or clothing is visible.",
+    "vocal_desc": "High register; estimated median F0 about 261 Hz in the voice-over sample."
+  }
+}

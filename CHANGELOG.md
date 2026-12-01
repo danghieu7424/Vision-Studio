@@ -5,6 +5,8 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 ## [Unreleased]
 
 ### Added
+- Added 23 label-free visual/vocal speaker profiles covering every normalized character label found in EP01-EP06.
+- Rebuilt the v0.5 dataset with 121 media-backed chunks (82 train / 21 validation / 18 blind-test); validation confirms all 229 `SPK` records use mapped descriptions and all 23 source labels are covered.
 - Added the read-only `evaluate_ep06_v04.py` check: EP06 text CER `14.77%`, SequenceMatcher similarity `92.04%`, and speaker attribution `39/75` (`52.00%`) after anchoring IDs to their first overlapping labeled cue; only 69/75 predicted dialogue cues overlap a reference cue, and 0/75 IDs satisfy the strict ID format.
 - Accepted v0.4 training and blind EP06 artifacts: 6-epoch train loss `0.168857 -> 0.027514`, validation loss `0.091142`, evaluator schema `5/5`, and peak VRAM `9.804 GiB`; the legacy permissive validator marked `18/18` chunks schema-valid, but the output used single-character IDs `S`/`A` and fails the strict speaker-ID rule.
 - Generated the Rust-stitched v0.4 artifact `EP06_pred.vtt`; invalid zero-duration `UTT`/`TXT` rows were excluded before parsing, while the regex group-index fix was synchronized to both blind runners.
@@ -28,7 +30,9 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 - Added the studio milestone working agreement in `AGENTS.md`.
 
 ### Changed
-- Confirmed all 158 `SPK` rows in the current training JSONL use `unknown|unknown`: the dataset builder assigns episode-local IDs but does not map source labels to speaker profiles. The available roster contains names only, so v0.5 needs reviewed profile metadata keyed by normalized character labels; no dataset regeneration or Kaggle upload was performed.
+- Added profile-only descriptions to model context and made `prev_state` retain every speaker seen earlier in the episode; blind inference now merges speaker state cumulatively instead of replacing it at each chunk.
+- The v0.5 dataset builder now resolves profiles by normalized source labels, with a neutral fallback for unprofiled speakers; the strict validator rejects malformed speaker IDs and missing/unknown descriptions.
+- Diagnosed the previous dataset's 158 `SPK` rows with `unknown|unknown`: episode-local IDs were generated without looking up profiles, so v0.5 adds reviewed metadata keyed by normalized character labels.
 - Chuyển đổi schema trong `core-types` phân biệt rõ `sub` (`line:90%`) và `cap` (`line:20%`), đồng thời không làm mất UTT không trùng với TXT caption.
 - Removed per-title `speaker_map` and `side_role_map` configuration; train/validation now use EP01-EP05 and test uses EP06 only.
 - Hardened chunk stitching to search the complete overlap window, so an interleaved `line:20%` caption cannot prevent duplicate dialogue coalescing.

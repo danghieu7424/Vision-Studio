@@ -9,13 +9,33 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from pathlib import Path
 from typing import Any
 
 
 TIME_RE = re.compile(r"^(\d{2}):(\d{2}):(\d{2})\.(\d{3})$")
+SPEAKER_ID_RE = re.compile(r"(?:S\d{2}|S_UNKNOWN)")
 ALLOWED_MODES = {"oral", "monologue", "telepathy", "unknown"}
 ALLOWED_TEXT_KINDS = {"sub", "cap", "ignore"}
+
+
+def normalize_speaker_label(label: str) -> str:
+    return " ".join(unicodedata.normalize("NFC", label).split()).casefold()
+
+
+def source_speaker_labels(row: dict[str, Any]) -> list[str]:
+    labels = []
+    seen = set()
+    for cue in row.get("source_cues", []):
+        for segment in cue.get("segments", []):
+            label = segment.get("speaker_label")
+            if label:
+                normalized = normalize_speaker_label(label)
+                if normalized not in seen:
+                    labels.append(label)
+                    seen.add(normalized)
+    return labels
 
 
 def seconds(value: str) -> float:
@@ -37,11 +57,16 @@ def parse_target(target: str, duration: float) -> dict[str, int]:
         fields = line.split("|", 6)
         kind = fields[0]
         if kind == "SPK":
-            if len(fields) != 4 or not fields[1] or not fields[2]:
+            if (
+                len(fields) != 4
+                or not SPEAKER_ID_RE.fullmatch(fields[1])
+                or not fields[2].strip()
+                or not fields[3].strip()
+                or fields[2].strip().casefold() == "unknown"
+                or fields[3].strip().casefold() == "unknown"
+            ):
                 raise ValueError(f"bad SPK line {line_number}: {line!r}")
             if seen_utterance:
-                semantic_valid = False
-            if not re.fullmatch(r"S\d{2,}", fields[1]):
                 semantic_valid = False
             declared_speakers.add(fields[1])
             counts["SPK"] += 1
@@ -51,7 +76,7 @@ def parse_target(target: str, duration: float) -> dict[str, int]:
             start, end = seconds(fields[1]), seconds(fields[2])
             if not (0 <= start < end <= duration + 0.25):
                 raise ValueError(f"UTT timestamp out of range: {line!r}")
-            if fields[3] != "S_UNKNOWN" and not re.fullmatch(r"[SM]\d{2,}", fields[3]):
+            if not SPEAKER_ID_RE.fullmatch(fields[3]):
                 raise ValueError(f"bad speaker id: {line!r}")
             if fields[4] not in ALLOWED_MODES:
                 semantic_valid = False
@@ -86,7 +111,19 @@ def main() -> int:
     root = Path(__file__).resolve().parent
     config = json.loads((root / "prepare_config.json").read_text(encoding="utf-8"))
     dataset_dir = root / config["output_dir"]
+    profiles_path = root / config["speaker_profiles_path"]
+    raw_profiles = json.loads(profiles_path.read_text(encoding="utf-8"))
+    profiles = {
+        normalize_speaker_label(label): profile
+        for label, profile in raw_profiles.items()
+    }
     report: dict[str, Any] = {"status": "ok", "splits": {}, "errors": []}
+    profile_stats = {
+        "labels_seen": set(),
+        "labels_mapped": set(),
+        "mapped_spk_records": 0,
+        "fallback_spk_records": 0,
+    }
 
     for split in ("train", "validation", "test"):
         path = dataset_dir / f"{split}_multimodal.jsonl"
@@ -98,6 +135,8 @@ def main() -> int:
             "txt": 0,
             "spk": 0,
             "labeled_utt": 0,
+            "profiled_spk": 0,
+            "fallback_spk": 0,
         }
         for row in rows:
             try:
@@ -109,6 +148,29 @@ def main() -> int:
                 split_report["utt"] += counts["UTT"]
                 split_report["txt"] += counts["TXT"]
                 split_report["spk"] += counts["SPK"]
+                labels = source_speaker_labels(row)
+                spk_records = [
+                    line.split("|", 3)
+                    for line in row["target"].splitlines()
+                    if line.startswith("SPK|")
+                ]
+                if len(labels) != len(spk_records):
+                    raise ValueError(
+                        f"source speaker/SPK row count mismatch: {len(labels)} != {len(spk_records)}"
+                    )
+                for label, record in zip(labels, spk_records):
+                    normalized = normalize_speaker_label(label)
+                    profile_stats["labels_seen"].add(normalized)
+                    profile = profiles.get(normalized)
+                    if profile:
+                        if record[2] != profile.get("visual_desc") or record[3] != profile.get("vocal_desc"):
+                            raise ValueError(f"SPK profile differs from profile table for {label!r}")
+                        profile_stats["labels_mapped"].add(normalized)
+                        profile_stats["mapped_spk_records"] += 1
+                        split_report["profiled_spk"] += 1
+                    else:
+                        profile_stats["fallback_spk_records"] += 1
+                        split_report["fallback_spk"] += 1
                 split_report["semantic_schema_valid_samples"] += 1
                 split_report["labeled_utt"] += sum(
                     1 for line in row["target"].splitlines()
@@ -117,6 +179,23 @@ def main() -> int:
             except (KeyError, TypeError, ValueError) as exc:
                 report["errors"].append({"split": split, "id": row.get("id"), "error": str(exc)})
         report["splits"][split] = split_report
+
+    unmapped_labels = sorted(
+        profile_stats["labels_seen"] - profile_stats["labels_mapped"]
+    )
+    report["speaker_profile_coverage"] = {
+        "unique_source_labels": len(profile_stats["labels_seen"]),
+        "mapped_source_labels": len(profile_stats["labels_mapped"]),
+        "unmapped_source_labels": unmapped_labels,
+        "mapped_spk_records_with_matching_descriptions": profile_stats["mapped_spk_records"],
+        "neutral_fallback_spk_records": profile_stats["fallback_spk_records"],
+        "mapped_description_rate": (
+            1.0
+            if profile_stats["mapped_spk_records"] + profile_stats["fallback_spk_records"] == 0
+            else profile_stats["mapped_spk_records"]
+            / (profile_stats["mapped_spk_records"] + profile_stats["fallback_spk_records"])
+        ),
+    }
 
     train_episodes = set(config.get("train_episodes", []))
     test_episodes = set(config.get("test_episodes", []))

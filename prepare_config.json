@@ -1,6 +1,7 @@
 {
-  "source_dir": "dataset/橙橙小爱",
-  "output_dir": "dataset/橙橙小爱/multimodal",
+  "source_dir": "input/橙橙小爱",
+  "output_dir": "kaggle_runner/upload_dataset",
+  "speaker_profiles_path": "input/橙橙小爱/speaker_profiles.json",
   "max_chunk_sec": 15.0,
   "min_chunk_sec": 8.0,
   "context_pad_sec": 1.0,

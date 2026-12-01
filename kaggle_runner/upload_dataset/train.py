@@ -31,6 +31,7 @@ except ImportError as exc:
 
 SPEECH_MODES = {"oral", "monologue", "telepathy", "unknown"}
 KINDS = {"sub", "cap", "ignore"}
+SPEAKER_ID_RE = re.compile(r"^(?:S[0-9]{2}|S_UNKNOWN)$")
 
 
 def load_json(path: Path) -> dict[str, Any]:
@@ -62,7 +63,17 @@ def resolve(root: Path, value: str) -> Path:
 
 
 def prompt_for(row: dict[str, Any]) -> str:
-    state = json.dumps(row.get("prev_state", {}), ensure_ascii=False)
+    previous_state = row.get("prev_state", {})
+    speakers = [
+        {
+            field: speaker[field]
+            for field in ("id", "visual_desc", "vocal_desc")
+            if field in speaker
+        }
+        for speaker in previous_state.get("speakers", [])
+        if isinstance(speaker, dict)
+    ]
+    state = json.dumps({"speakers": speakers}, ensure_ascii=False)
     return (
         "Analyze the attached video and separate WAV audio. Output only pipe records: "
         "SPK|speaker_id|visual_desc|vocal_desc, UTT|t0|t1|speaker_id|speech_mode|confidence|text, "
@@ -106,9 +117,21 @@ def schema_valid(text: str) -> bool:
         parts = line.strip().split("|")
         if not parts or parts[0] not in {"SPK", "UTT", "TXT"}:
             continue
-        if parts[0] == "SPK" and len(parts) >= 4:
+        if parts[0] == "SPK" and (
+            len(parts) != 4
+            or not SPEAKER_ID_RE.fullmatch(parts[1])
+            or not parts[2].strip()
+            or not parts[3].strip()
+        ):
+            return False
+        if parts[0] == "SPK":
             valid = True
-        elif parts[0] == "UTT" and len(parts) >= 7 and parts[4] in SPEECH_MODES:
+        elif (
+            parts[0] == "UTT"
+            and len(parts) >= 7
+            and SPEAKER_ID_RE.fullmatch(parts[3])
+            and parts[4] in SPEECH_MODES
+        ):
             try:
                 valid = valid or float(parts[2].replace(":", "")) > float(parts[1].replace(":", ""))
             except ValueError:

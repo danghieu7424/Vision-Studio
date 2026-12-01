@@ -43,10 +43,21 @@ def generated_speakers(prediction: str) -> list[dict[str, str]]:
     seen = set()
     for line in prediction.splitlines():
         m = SPK_RE.match(line.strip())
-        if m and m.group(1) not in seen:
+        if m and SPEAKER_ID_RE.fullmatch(m.group(1)) and m.group(1) not in seen:
             seen.add(m.group(1))
             result.append({"id": m.group(1), "visual_desc": m.group(2), "vocal_desc": m.group(3)})
     return result
+
+
+def merge_speaker_state(state: dict, prediction: str) -> dict:
+    speakers = {
+        speaker["id"]: speaker
+        for speaker in state.get("speakers", [])
+        if SPEAKER_ID_RE.fullmatch(speaker.get("id", ""))
+    }
+    for speaker in generated_speakers(prediction):
+        speakers[speaker["id"]] = speaker
+    return {"speakers": list(speakers.values())}
 
 
 def prompt_for(row: dict, state: dict) -> str:
@@ -194,7 +205,7 @@ def main() -> int:
         prediction = processor.batch_decode(generated[:, prompt_len:], skip_special_tokens=True)[0].strip()
         valid = schema_valid(prediction)
         predictions.append({"id": row["id"], "episode": "EP06", "chunk_start_sec": row["chunk_start_sec"], "prediction": prediction, "prev_state_used": state, "schema_valid": valid})
-        state = {"speakers": generated_speakers(prediction)}
+        state = merge_speaker_state(state, prediction)
         log(f"chunk={index}/18 id={row['id']} schema_valid={valid} speakers={json.dumps(state['speakers'], ensure_ascii=False)}")
     out_jsonl = args.output_dir / "EP06_blind_predictions.jsonl"
     out_jsonl.write_text("\n".join(json.dumps(p, ensure_ascii=False) for p in predictions) + "\n", encoding="utf-8")

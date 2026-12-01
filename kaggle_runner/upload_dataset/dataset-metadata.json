@@ -1,9 +1,9 @@
 {
-  "title": "vision-sub-studio multimodal v0.3",
+  "title": "vision-sub-studio multimodal v0.5",
   "id": "danghieu74/vision-sub-studio-multimodal",
   "private": true,
   "isPrivate": true,
   "licenses": [{"name": "CC0-1.0"}],
-  "description": "Private v0.3 multimodal subtitle chunks: 82 train and 21 validation samples from EP01-EP05, plus 18 chronological blind-test samples from EP06.",
+  "description": "Private v0.5 multimodal subtitle chunks with visual/vocal speaker profiles: 82 train and 21 validation samples from EP01-EP05, plus 18 chronological blind-test samples from EP06.",
   "keywords": ["video", "audio"]
 }

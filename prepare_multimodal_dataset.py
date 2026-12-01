@@ -13,6 +13,8 @@ import json
 import random
 import re
 import subprocess
+import unicodedata
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +26,56 @@ VOICE_RE = re.compile(r"<v\s+([^>]+)>", re.IGNORECASE)
 VOICE_TAG_RE = re.compile(r"<v\b[^>]*>", re.IGNORECASE)
 VOICE_PREFIX_RE = re.compile(r"<v\b", re.IGNORECASE)
 TAG_RE = re.compile(r"<[^>]+>")
+PROFILE_FIELDS = ("visual_desc", "vocal_desc")
+NEUTRAL_SPEAKER_PROFILE = {
+    "visual_desc": "Supporting person; appearance is not clearly established by the available shot.",
+    "vocal_desc": "Speaking voice; pitch and timbre are not reliably distinguishable from the available sample.",
+}
+
+
+def normalize_speaker_label(label: str) -> str:
+    return " ".join(unicodedata.normalize("NFC", label).split()).casefold()
+
+
+def load_speaker_profiles(path: Path) -> dict[str, dict[str, str]]:
+    raw_profiles = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw_profiles, dict):
+        raise ValueError(f"Speaker profiles must be a JSON object: {path}")
+
+    profiles: dict[str, dict[str, str]] = {}
+    for label, raw_profile in raw_profiles.items():
+        normalized_label = normalize_speaker_label(label)
+        if not normalized_label or normalized_label in profiles:
+            raise ValueError(f"Duplicate or empty normalized speaker label: {label!r}")
+        if not isinstance(raw_profile, dict):
+            raise ValueError(f"Speaker profile must be an object: {label!r}")
+
+        profile: dict[str, str] = {}
+        for field in PROFILE_FIELDS:
+            description = raw_profile.get(field)
+            if not isinstance(description, str):
+                raise ValueError(f"Missing {field} for speaker label {label!r}")
+            description = description.strip()
+            normalized_description = normalize_speaker_label(description)
+            if (
+                not description
+                or description.casefold() == "unknown"
+                or "|" in description
+                or "\n" in description
+                or normalized_label in normalized_description
+            ):
+                raise ValueError(f"Invalid or name-leaking {field} for {label!r}")
+            profile[field] = description
+        profiles[normalized_label] = profile
+    return profiles
+
+
+def profile_for_label(
+    label: str, speaker_profiles: dict[str, dict[str, str]]
+) -> dict[str, str]:
+    return speaker_profiles.get(
+        normalize_speaker_label(label), NEUTRAL_SPEAKER_PROFILE
+    )
 
 
 def is_screen_card(text: str) -> bool:
@@ -201,11 +253,14 @@ def run_ffmpeg(
 
 def speaker_labels_in_group(group: list[dict[str, Any]]) -> list[str]:
     labels: list[str] = []
+    seen: set[str] = set()
     for cue in group:
         for segment in cue.get("segments", []):
             label = segment.get("speaker_label")
-            if label and label not in labels:
+            normalized_label = normalize_speaker_label(label) if label else ""
+            if label and normalized_label not in seen:
                 labels.append(label)
+                seen.add(normalized_label)
     return labels
 
 
@@ -213,19 +268,24 @@ def target_for_chunk(
     group: list[dict[str, Any]],
     chunk_start: float,
     episode_speakers: dict[str, str],
+    speaker_profiles: dict[str, dict[str, str]],
 ) -> str:
     records: list[str] = []
     speaker_labels = speaker_labels_in_group(group)
 
     def speaker_id_for(label: str) -> str:
-        if label not in episode_speakers:
-            episode_speakers[label] = f"S{len(episode_speakers) + 1:02d}"
-        return episode_speakers[label]
+        normalized_label = normalize_speaker_label(label)
+        if normalized_label not in episode_speakers:
+            episode_speakers[normalized_label] = f"S{len(episode_speakers) + 1:02d}"
+        return episode_speakers[normalized_label]
 
     # SPK records must precede UTT/TXT records in each target chunk.
     for label in speaker_labels:
         speaker_id = speaker_id_for(label)
-        records.append(f"SPK|{speaker_id}|unknown|unknown")
+        profile = profile_for_label(label, speaker_profiles)
+        records.append(
+            f"SPK|{speaker_id}|{profile['visual_desc']}|{profile['vocal_desc']}"
+        )
 
     for cue in group:
         start = format_time(cue["start"] - chunk_start)
@@ -270,6 +330,8 @@ def main() -> int:
 
     source_dir = root / config["source_dir"]
     output_dir = root / config["output_dir"]
+    profile_path = root / config["speaker_profiles_path"]
+    speaker_profiles = load_speaker_profiles(profile_path)
     clips_dir = output_dir / "clips"
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -279,6 +341,8 @@ def main() -> int:
     records_by_split: dict[str, list[dict[str, Any]]] = {
         "train": [], "validation": [], "test": []
     }
+    missing_profile_labels: set[str] = set()
+    observed_profile_labels: set[str] = set()
 
     for zh_path in sorted(source_dir.glob("*accurate.zh.vtt")):
         episode = episode_id(zh_path)
@@ -293,8 +357,8 @@ def main() -> int:
             float(config["min_chunk_sec"]),
         )
         episode_speakers: dict[str, str] = {}
-        previous_chunk_speakers: list[str] = []
-        previous_chunk_labels: list[dict[str, str]] = []
+        known_speaker_profiles: dict[str, dict[str, str]] = {}
+        known_speaker_labels: dict[str, dict[str, str]] = {}
 
         for index, group in enumerate(groups, 1):
             cue_start = group[0]["start"]
@@ -315,12 +379,23 @@ def main() -> int:
                     chunk_end,
                 )
 
-            target = target_for_chunk(group, chunk_start, episode_speakers)
-            current_chunk_labels = [
-                {"id": episode_speakers[label], "source_label": label}
-                for label in speaker_labels_in_group(group)
-            ]
-            current_chunk_speakers = [item["id"] for item in current_chunk_labels]
+            chunk_speaker_labels = speaker_labels_in_group(group)
+            observed_profile_labels.update(chunk_speaker_labels)
+            target = target_for_chunk(
+                group, chunk_start, episode_speakers, speaker_profiles
+            )
+            current_speakers = []
+            current_source_labels = []
+            for label in chunk_speaker_labels:
+                normalized_label = normalize_speaker_label(label)
+                speaker_id = episode_speakers[normalized_label]
+                profile = profile_for_label(label, speaker_profiles)
+                if normalized_label not in speaker_profiles:
+                    missing_profile_labels.add(label)
+                current_speakers.append({"id": speaker_id, **profile})
+                current_source_labels.append(
+                    {"id": speaker_id, "source_label": label}
+                )
             row = {
                 "id": sample_id,
                 "episode": episode,
@@ -331,9 +406,9 @@ def main() -> int:
                 "chunk_end_sec": round(chunk_end, 3),
                 "duration_sec": round(chunk_end - chunk_start, 3),
                 "prev_state": {
-                    "speakers": previous_chunk_speakers,
-                    "speaker_labels": previous_chunk_labels,
-                    "known_speakers": list(episode_speakers.values()),
+                    "speakers": list(known_speaker_profiles.values()),
+                    "speaker_labels": list(known_speaker_labels.values()),
+                    "known_speakers": list(known_speaker_profiles),
                     "note": "Episode-local IDs assigned by first appearance in accurate.zh.vtt",
                 },
                 "target": target,
@@ -342,8 +417,10 @@ def main() -> int:
                 "label_status": "subtitle_and_speaker_aligned",
             }
             records_by_split["test" if episode in test_episodes else "train"].append(row)
-            previous_chunk_speakers = current_chunk_speakers
-            previous_chunk_labels = current_chunk_labels
+            for speaker in current_speakers:
+                known_speaker_profiles[speaker["id"]] = speaker
+            for source_label in current_source_labels:
+                known_speaker_labels[source_label["id"]] = source_label
 
     rng = random.Random(int(config.get("seed", 0)))
     rng.shuffle(records_by_split["train"])
@@ -378,7 +455,21 @@ def main() -> int:
         "splits": {
             split: len(rows) for split, rows in split_rows.items()
         },
+        "speaker_profile_labels": len(observed_profile_labels),
+        "speaker_profile_coverage": (
+            1.0
+            if not observed_profile_labels
+            else 1.0
+            - len(missing_profile_labels) / len(observed_profile_labels)
+        ),
     }
+    if missing_profile_labels:
+        warnings.warn(
+            "Neutral speaker profiles used for labels: "
+            + ", ".join(sorted(missing_profile_labels)),
+            RuntimeWarning,
+            stacklevel=1,
+        )
     (output_dir / "multimodal_summary.json").write_text(
         json.dumps(summary, ensure_ascii=False, indent=2),
         encoding="utf-8",

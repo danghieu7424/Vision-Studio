@@ -4,7 +4,7 @@
   "dataset_dir": "/kaggle/input/vision-sub-studio-multimodal",
   "train_file": "train_multimodal.jsonl",
   "validation_file": "validation_multimodal.jsonl",
-  "output_dir": "/kaggle/working/runs/v0.4-ep01-05",
+  "output_dir": "/kaggle/working/runs/v0.5-ep01-05",
   "log_file": "/kaggle/working/train.log",
   "epochs": 6,
   "learning_rate": 0.00015,
