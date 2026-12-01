@@ -40,6 +40,7 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 
 ### Fixed
 - `core-types` now warns and skips `UTT`/`TXT` cues with non-positive duration instead of aborting episode stitching; the final sample evaluator uses greedy decoding and tokenizer EOS/PAD IDs, and both blind runners enforce `S[0-9]{2}` or `S_UNKNOWN`.
+- Added the missing `re` import to the v0.5 training script's strict speaker-ID validator after the first Kaggle run exposed the startup `NameError`.
 - Synchronized the corrected EP04-EP06 subtitle sources, including EP06's `00:01:32.003` `line:90%` setting; no Kaggle upload was performed.
 - Đồng nhất `tokenizers` không dùng feature `esaxx_fast`/CRT tĩnh trên MSVC, tránh xung đột `/MT` và `/MD` với `ort-sys`.
 - Sửa bridge freeze của `core-demux` để không làm mất mẫu và điều chỉnh thời gian attack ducking để giữ đúng độ dài/điều kiện kiểm thử.
