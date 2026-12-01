@@ -14,6 +14,7 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 - Cập nhật kế hoạch đối chiếu subtitle OCR–Sherpa hai lượt với trạng thái triển khai opt-in, giới hạn hiện tại và các bước benchmark còn lại.
 
 ### Fixed
+- Tạo thư mục cha cho mux stamp kể cả khi không cần stretch video, tránh báo pipeline thất bại sau khi MKV đã được mux.
 - Chuyển thanh tiến trình sang cập nhật chunk MDX-Net thực tế; chỉ dùng spinner cho công đoạn chưa có tổng số bước xác định.
 - Tô màu timestamp và mức độ log theo severity để gần với giao diện mẫu TUI hơn.
 - Bo góc khung Pipeline, giữ khung đúng bốn dòng và thêm dấu `...` khi nội dung log vượt chiều rộng.

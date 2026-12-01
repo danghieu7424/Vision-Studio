@@ -2161,6 +2161,12 @@ const MUX_STAMP_VERSION: u32 = 3;
 /// The version forces one rebuild after changing muxing semantics, which prevents an
 /// older MKV (possibly containing the original audio track) from being reused forever.
 fn write_mux_stamp(path: &Path, mix: &MixConfig, keep_original_audio: bool) -> anyhow::Result<()> {
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        std::fs::create_dir_all(parent)?;
+    }
     let stamp = serde_json::json!({
         "version": MUX_STAMP_VERSION,
         "mix_version": MIX_RENDER_VERSION,
@@ -2173,6 +2179,48 @@ fn write_mux_stamp(path: &Path, mix: &MixConfig, keep_original_audio: bool) -> a
     });
     std::fs::write(path, serde_json::to_string_pretty(&stamp)?)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod mux_stamp_tests {
+    use super::{MUX_STAMP_VERSION, MixConfig, write_mux_stamp};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn write_mux_stamp_creates_missing_parent_directory() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "vision-sub-studio-mux-stamp-{}-{nonce}",
+            std::process::id()
+        ));
+        let stamp_path = root.join("Muxing").join("mux_stamp.json");
+
+        let write_result = write_mux_stamp(&stamp_path, &MixConfig::default(), true);
+        let stamp_exists = stamp_path.is_file();
+        let stamp_bytes_result = std::fs::read(&stamp_path);
+        let cleanup_result = if root.exists() {
+            std::fs::remove_dir_all(&root)
+        } else {
+            Ok(())
+        };
+
+        assert!(
+            write_result.is_ok(),
+            "writing mux stamp failed: {write_result:?}"
+        );
+        assert!(stamp_exists, "mux stamp was not created");
+        let stamp_bytes = stamp_bytes_result.expect("could not read written mux stamp");
+        let stamp: serde_json::Value =
+            serde_json::from_slice(&stamp_bytes).expect("mux stamp JSON was invalid");
+        cleanup_result.expect("could not clean up mux stamp test directory");
+        assert_eq!(
+            stamp.get("version").and_then(serde_json::Value::as_u64),
+            Some(MUX_STAMP_VERSION as u64)
+        );
+    }
 }
 
 /// True when the cached mix was rendered with the same `[mix]` settings as the current run.
