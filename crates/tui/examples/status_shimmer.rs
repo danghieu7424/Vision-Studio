@@ -1,6 +1,5 @@
 // --- PHÂN ĐOẠN: EXAMPLE RUNNER CHO SHIMMER WIDGET ---
 
-use cli_gui_form::{EventResult, FormManager, ShimmerWidget};
 use crossterm::{
     event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
     execute,
@@ -12,6 +11,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
+use tui::{EventResult, FormManager, ShimmerWidget};
 
 /****
  * Module: ShimmerShared
@@ -22,7 +22,7 @@ use std::{
  ****/
 struct ShimmerShared(Arc<Mutex<ShimmerWidget>>);
 
-impl cli_gui_form::FormWidget for ShimmerShared {
+impl tui::FormWidget for ShimmerShared {
     fn id(&self) -> &str {
         "status_shimmer"
     }

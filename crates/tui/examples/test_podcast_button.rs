@@ -3,9 +3,6 @@
 // Mục đích: Cho phép người dùng test trực tiếp nút "▶ BẮT ĐẦU TẠO PODCAST (Enter)"
 //          để kiểm tra xem glyph Unicode '▶' và tiếng Việt có bị co, méo, hay giật lề khi Focus/Blur.
 
-use cli_gui_form::{
-    ButtonWidget, EventResult, FormManager, Icons, InputMode, InputWidget, SelectWidget, Theme,
-};
 use crossterm::{
     event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind},
     execute,
@@ -20,6 +17,9 @@ use ratatui::{
     widgets::{Block, BorderType, Borders, Paragraph},
 };
 use std::{io::stdout, time::Duration};
+use tui::{
+    ButtonWidget, EventResult, FormManager, Icons, InputMode, InputWidget, SelectWidget, Theme,
+};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     enable_raw_mode()?;

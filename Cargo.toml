@@ -63,7 +63,7 @@ core-qa = { path = "crates/core-qa" }
 core-tts = { path = "crates/core-tts" }
 core-muxing = { path = "crates/core-muxing" }
 core-demux = { path = "crates/core-demux" }
-cli_gui_form = { path = "crates/tui" }
+tui = { path = "crates/tui" }
 
 [profile.release]
 opt-level = 3

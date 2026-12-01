@@ -1,6 +1,5 @@
 // --- PHÂN ĐOẠN: DEMO BẢNG (TABLE) CHUẨN MINIMAL TUI DESIGN SYSTEM ---
 
-use cli_gui_form::{Icons, Theme};
 use crossterm::{
     event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
     execute,
@@ -18,6 +17,7 @@ use std::{
     io::{self, stdout},
     time::Duration,
 };
+use tui::{Icons, Theme};
 
 /****
  * Struct: DeploymentItem

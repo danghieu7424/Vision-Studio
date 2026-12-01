@@ -6,7 +6,8 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 
 ### Added
 - Thêm lượt Sherpa opt-in theo các cửa sổ thời gian cue thoại OCR, gộp cửa sổ chồng lấn, giữ timestamp vocal tuyệt đối và ghi evidence riêng vào báo cáo cross-check.
-- Thêm TUI mặc định cho binary `vss` với log cuộn, thanh cuộn, sticky follow, tiến trình theo công đoạn, màu và icon từ `cli_gui_form`; `--cli` vẫn chạy không TUI, `--web` mở Web UI hiện có.
+- Thêm TUI mặc định cho binary `vss` với log cuộn, thanh cuộn, sticky follow, tiến trình theo công đoạn, màu và icon từ crate `tui`; `--cli` vẫn chạy không TUI, `--web` mở Web UI hiện có.
+- Đổi tên package thư viện TUI từ `cli_gui_form` thành `tui` và đồng bộ các import trong ứng dụng, examples, tài liệu và lockfiles.
 - Cập nhật kế hoạch đối chiếu subtitle OCR–Sherpa hai lượt với trạng thái triển khai opt-in, giới hạn hiện tại và các bước benchmark còn lại.
 
 ## [0.7.3] — 2026-12-01

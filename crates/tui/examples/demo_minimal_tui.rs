@@ -1,9 +1,5 @@
 // --- PHÂN ĐOẠN: DEMO MINIMAL TUI VỚI CÁC THÀNH PHẦN THEO CHUẨN DESIGN.MD ---
 
-use cli_gui_form::{
-    ButtonWidget, CheckboxWidget, EventResult, FormManager, FormValue, FormWidget, InputMode,
-    InputWidget, RadioWidget, SpinnerType, TaskWidget, Theme,
-};
 use crossterm::{
     event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
     execute,
@@ -21,6 +17,10 @@ use std::{
     io::{self, stdout},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
+};
+use tui::{
+    ButtonWidget, CheckboxWidget, EventResult, FormManager, FormValue, FormWidget, InputMode,
+    InputWidget, RadioWidget, SpinnerType, TaskWidget, Theme,
 };
 
 /****

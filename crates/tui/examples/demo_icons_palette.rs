@@ -1,6 +1,5 @@
 // --- PHÂN ĐOẠN: DEMO KIỂM THỬ TRỰC QUAN TOÀN BỘ ICONS & COLOR PALETTE (DESIGN.MD) ---
 
-use cli_gui_form::{Icons, Theme};
 use crossterm::{
     event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
     execute,
@@ -18,6 +17,7 @@ use std::{
     io::{self, stdout},
     time::{Duration, Instant},
 };
+use tui::{Icons, Theme};
 
 fn main() -> io::Result<()> {
     enable_raw_mode()?;

@@ -13,7 +13,7 @@
 | `crates/core-vlm` | `VramOrchestrator` (RAII giải phóng VRAM tuần tự), `OllamaVlmBackend`, `GlossaryFallbackBackend`, vòng lặp QA-retry |
 | `crates/core-qa` | `PronounLinter` chống đảo vai xưng hô, tính CPS, ngắt 2 dòng, xuất `.vi.vtt` & `.vi.srt` |
 | `crates/core-demux` | Demux FFmpeg (`ori/audio_ori.wav`, `ori/video_ori.mp4`, frames), tách 2 stem UVR MDX-Net (`ort` + `rustfft`), mix 3 luồng + soft limiter + ducking + nối nền qua freeze-frame; `build_dub_mix` được pipeline `--cli` dùng để xuất track Thuyết minh stereo |
-| `crates/tui` | `cli_gui_form`: widgets TUI dùng chung, live logs, sticky follow, scrollbar, progress, màu và icon |
+| `crates/tui` | `tui`: widgets TUI dùng chung, live logs, sticky follow, scrollbar, progress, màu và icon |
 | `crates/desktop-app` | Binary `vss` (TUI mặc định, Web UI với `--web`, chế độ headless với `--cli`) |
 | `frontend/` | Giao diện Web Hybrid FSD + Atomic Design + SCSS Glassmorphism (`esbuild` + `sass`) |
 | `genres/` | Gói cấu hình thể loại động `.toml` |

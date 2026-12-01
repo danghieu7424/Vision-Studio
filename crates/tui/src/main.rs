@@ -1,7 +1,3 @@
-use cli_gui_form::{
-    ButtonWidget, CheckboxWidget, EventResult, FormManager, FormValue, FormWidget, InputMode,
-    InputWidget, RadioWidget, TaskWidget,
-};
 use crossterm::{
     event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
     execute,
@@ -16,6 +12,10 @@ use std::{
     },
     thread,
     time::{Duration, Instant},
+};
+use tui::{
+    ButtonWidget, CheckboxWidget, EventResult, FormManager, FormValue, FormWidget, InputMode,
+    InputWidget, RadioWidget, TaskWidget,
 };
 
 enum WorkerMessage {

@@ -1,10 +1,5 @@
 // --- PHÂN ĐOẠN: MASTER SHOWCASE TOÀN DIỆN DESIGN.MD VÀ MỌI WIDGET ---
 
-use cli_gui_form::{
-    ButtonWidget, CardWidget, CheckboxWidget, EditableListWidget, EventResult, FormManager,
-    FormWidget, Icons, InputMode, InputWidget, ListWidget, ProgressStyle, RadioWidget,
-    SelectWidget, ShimmerWidget, SpinnerType, StatusBarWidget, TabsWidget, Tags, TaskWidget, Theme,
-};
 use crossterm::{
     event::{
         self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind, KeyModifiers,
@@ -23,6 +18,11 @@ use ratatui::{
 use std::{
     io::{self, stdout},
     time::{Duration, Instant},
+};
+use tui::{
+    ButtonWidget, CardWidget, CheckboxWidget, EditableListWidget, EventResult, FormManager,
+    FormWidget, Icons, InputMode, InputWidget, ListWidget, ProgressStyle, RadioWidget,
+    SelectWidget, ShimmerWidget, SpinnerType, StatusBarWidget, TabsWidget, Tags, TaskWidget, Theme,
 };
 
 struct TableRowItem {
@@ -905,7 +905,7 @@ fn main() -> io::Result<()> {
                         Span::styled("    [Breadcrumb] ", Style::default().fg(Theme::SECONDARY)),
                         Span::styled(" Workspace ", Style::default().fg(Theme::MUTED)),
                         Span::styled(Icons::TRIANGLE_RIGHT_SMALL, Style::default().fg(Theme::PRIMARY)),
-                        Span::styled("cli_gui_form ", Style::default().fg(Theme::MUTED)),
+                        Span::styled("tui ", Style::default().fg(Theme::MUTED)),
                         Span::styled(Icons::TRIANGLE_RIGHT_SMALL, Style::default().fg(Theme::PRIMARY)),
                         Span::styled("src ", Style::default().fg(Theme::MUTED)),
                         Span::styled(Icons::TRIANGLE_RIGHT_SMALL, Style::default().fg(Theme::PRIMARY)),

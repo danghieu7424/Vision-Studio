@@ -1,10 +1,10 @@
-# cli_gui_form
+# tui
 
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-MIT)
 [![Rust](https://img.shields.io/badge/Rust-2024%20Edition-orange.svg)](https://www.rust-lang.org)
 [![Ratatui](https://img.shields.io/badge/Ratatui-0.28-green.svg)](https://ratatui.rs)
 
-**cli_gui_form** là thư viện xây dựng giao diện TUI Form và Hệ thống Thiết kế Công nghiệp (Industrial Design System) tối giản, hiệu năng cao dành cho Rust, hoạt động dựa trên [`ratatui`](https://crates.io/crates/ratatui) và [`crossterm`](https://crates.io/crates/crossterm).
+**tui** là thư viện xây dựng giao diện TUI Form và Hệ thống Thiết kế Công nghiệp (Industrial Design System) tối giản, hiệu năng cao dành cho Rust, hoạt động dựa trên [`ratatui`](https://crates.io/crates/ratatui) và [`crossterm`](https://crates.io/crates/crossterm).
 
 Được thiết kế lấy cảm hứng từ phong cách tối giản của **Linear** và **Vercel**: Loại bỏ hoàn toàn sự rườm rà (zero-noise), tối ưu trải nghiệm bàn phím mượt mà, zero-allocation trong vòng lặp render, và có cơ chế bảo vệ chống vỡ khung viền terminal.
 
@@ -42,11 +42,11 @@
 
 ## 📦 Cài Đặt
 
-Thêm `cli_gui_form` và `ratatui` vào tệp `Cargo.toml`:
+Thêm `tui` và `ratatui` vào tệp `Cargo.toml`:
 
 ```toml
 [dependencies]
-cli_gui_form = "0.1.0"
+tui = "0.1.0"
 crossterm = "0.28"
 ratatui = "0.28"
 ```
@@ -54,7 +54,7 @@ ratatui = "0.28"
 Hoặc thêm nhanh qua dòng lệnh `cargo`:
 
 ```bash
-cargo add cli_gui_form crossterm ratatui
+cargo add tui crossterm ratatui
 ```
 
 ---
@@ -64,7 +64,7 @@ cargo add cli_gui_form crossterm ratatui
 Dưới đây là một ví dụ tối giản hoàn chỉnh về việc khởi tạo form tương tác nhập liệu:
 
 ```rust,no_run
-use cli_gui_form::{
+use tui::{
     ButtonWidget, CheckboxWidget, EventResult, FormManager, FormValue, InputMode,
     InputWidget, ListWidget, RadioWidget,
 };
@@ -158,7 +158,7 @@ fn main() -> io::Result<()> {
 * **Phím `Enter` tại mục lá**: Chọn mục đó và gửi tín hiệu chọn (`FormValue::Select(index, label)`).
 
 ```rust
-use cli_gui_form::{ListWidget, FormWidget};
+use tui::{ListWidget, FormWidget};
 
 // Khởi tạo menu cấp 1
 let mut list = ListWidget::new("deploy_menu", "Chọn Target Triển Khai", vec![
@@ -188,7 +188,7 @@ Thiết kế tách bạch luồng bàn phím giúp form không bao giờ bị nh
 * `Up` / `Down`: Chuyển focus sang ô form khác phía trên/dưới mà **không làm thay đổi** lựa chọn hiện tại.
 
 ```rust
-use cli_gui_form::RadioWidget;
+use tui::RadioWidget;
 
 let radio = RadioWidget::new(
     "auth_method",
@@ -210,7 +210,7 @@ let radio = RadioWidget::new(
   * Tự động lật ngược lên trên nếu vị trí ô select nằm sát mép đáy màn hình terminal.
 
 ```rust
-use cli_gui_form::{SelectWidget, FormWidget};
+use tui::{SelectWidget, FormWidget};
 
 // Khởi tạo SelectWidget với danh sách các option (hỗ trợ cả cặp value / label)
 let select = SelectWidget::new(
@@ -235,7 +235,7 @@ let select = SelectWidget::new(
 Hỗ trợ giao diện Dashboard đa tab nối liền với panel container bo góc, tích hợp sẵn thanh cuộn và nhận diện chuột:
 
 ```rust
-use cli_gui_form::{TabsWidget, StatusBarWidget, Theme};
+use tui::{TabsWidget, StatusBarWidget, Theme};
 use crossterm::event::{EnableMouseCapture, DisableMouseCapture, MouseEventKind};
 use ratatui::text::{Line, Span};
 
@@ -259,7 +259,7 @@ let mut tabs = TabsWidget::new("nav", vec![
 Hỗ trợ chuyển đổi trạng thái tải bất định sang đo lường tiến trình chính xác:
 
 ```rust
-use cli_gui_form::{TaskWidget, SpinnerType, Theme};
+use tui::{TaskWidget, SpinnerType, Theme};
 
 // 1. Tác vụ đang khởi động (Pulse Spinner 150ms)
 let mut task = TaskWidget::new_loading(
@@ -286,7 +286,7 @@ task.update_progress(350, "4s");
 ### 5. `CardWidget` & `ShimmerWidget`
 
 ```rust
-use cli_gui_form::{CardWidget, ShimmerWidget, Icons, Theme};
+use tui::{CardWidget, ShimmerWidget, Icons, Theme};
 
 // Khung Card nhúng tiêu đề lên nắp viền
 let card = CardWidget::new("deploy_card", "Trạng thái Hạ tầng")

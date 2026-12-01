@@ -1,6 +1,5 @@
 // --- PHÂN ĐOẠN: DEMO TABS & STATUS BAR CHUẨN MINIMAL TUI DESIGN SYSTEM ---
 
-use cli_gui_form::{FormWidget, StatusBarWidget, TabsWidget, Theme};
 use crossterm::{
     event::{self, Event, KeyCode, KeyEventKind},
     execute,
@@ -17,6 +16,7 @@ use std::{
     io::{self, stdout},
     time::{Duration, Instant},
 };
+use tui::{FormWidget, StatusBarWidget, TabsWidget, Theme};
 
 fn main() -> io::Result<()> {
     enable_raw_mode()?;

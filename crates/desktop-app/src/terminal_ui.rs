@@ -1,6 +1,5 @@
 use crate::{PipelineProgress, run_cli_mode};
 use anyhow::{Context, Result};
-use cli_gui_form::{FormWidget, Icons, StatusBarWidget, TabsWidget, TaskWidget, Theme};
 use crossterm::{
     cursor::Show,
     event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind},
@@ -22,6 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::task::JoinHandle;
+use tui::{FormWidget, Icons, StatusBarWidget, TabsWidget, TaskWidget, Theme};
 
 const MAX_LOG_LINES: usize = 10_000;
 

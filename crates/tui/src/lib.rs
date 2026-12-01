@@ -1,4 +1,4 @@
-//! # cli_gui_form
+//! # tui
 //!
 //! A minimal, professional, zero-noise TUI Form & Design System library for Rust powered by [`ratatui`] and [`crossterm`].
 //!
@@ -12,7 +12,7 @@
 //! ## Quickstart
 //!
 //! ```no_run
-//! use cli_gui_form::{FormManager, InputWidget, InputMode, CheckboxWidget, ListWidget, ButtonWidget};
+//! use tui::{FormManager, InputWidget, InputMode, CheckboxWidget, ListWidget, ButtonWidget};
 //! use ratatui::style::Color;
 //!
 //! let mut form = FormManager::new();
