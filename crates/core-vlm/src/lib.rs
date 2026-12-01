@@ -9,6 +9,7 @@ use core_ontology::{DirectedRelationshipGraph, GenreProfile};
 use core_qa::{PronounLinter, calculate_cps};
 use core_types::{FinalSubtitleCue, SceneChunk, SharedFrame, SpeechMode, TranslatedCue};
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -572,14 +573,19 @@ pub fn build_scene_prompt(
     prompt.push_str(
         "ASR Whisper/Sherpa nếu có chỉ là chứng cứ đối chiếu: giữ OCR làm văn bản nguồn, không thay lời OCR bằng ASR khi không được OCR hoặc ngữ cảnh hình ảnh ủng hộ.\n\
         Trả về DUY NHẤT định dạng TOON (KHÔNG giải thích, KHÔNG markdown, KHÔNG JSON), mỗi dòng 5 cột cách nhau bởi dấu `|`:\n\
-        cues[N]{id,spk,lst,ori,vi}:\n\
+        QUAN TRỌNG: Xuất đúng một dòng cho MỖI cue, không bỏ sót hoặc lặp ID; cột `vi` phải có bản dịch tiếng Việt hoàn chỉnh, không để trống hoặc chép nguyên chữ Hán.\n\
         1|CHAR_A|CHAR_B|你在干什么|Ngươi đang làm gì vậy?\n\
         QUY TẮC BẮT BUỘC:\n\
-        1. Giữ nguyên chính xác số lượng và `id` của TẤT CẢ các CUE bên dưới.\n\
-        2. Cột `vi` (cột thứ 5) BẮT BUỘC phải là tiếng Việt hoàn chỉnh, TUYỆT ĐỐI KHÔNG để nguyên chữ Hán.\n\
-        3. Không dùng ký tự `|` bên trong nội dung thoại.\n\
-        4. Nếu là caption thẻ tên [DẪN_CHUYỆN/HỆ_THỐNG] dạng 〈...〉, dịch sang tiếng Việt và giữ nguyên ngoặc 〈...〉. Nếu có nhiều thẻ cách nhau bởi ` // ` thì giữ nguyên ` // ` giữa các thẻ (ví dụ: 〈Tuyết Thiên Phi〉 // 〈Lục Thanh An – Trạng thái thể xác yêu ma〉).\n\n",
+        1. Giữ nguyên chính xác số lượng và `id` của TẤT CẢ các CUE bên dưới, mỗi ID xuất hiện đúng một lần.\n\
+        2. Cột `vi` (cột thứ 5) BẮT BUỘC phải là tiếng Việt hoàn chỉnh, TUYỆT ĐỐI KHÔNG để trống hoặc để nguyên chữ Hán.\n\
+        3. Không tự bỏ cue vì API/đầu vào dài; nếu chưa chắc, hãy dịch sát nghĩa thay vì bỏ dòng.\n\
+        4. Không dùng ký tự `|` bên trong nội dung thoại.\n\
+        5. Nếu là caption thẻ tên [DẪN_CHUYỆN/HỆ_THỐNG] dạng 〈...〉, dịch sang tiếng Việt và giữ nguyên ngoặc 〈...〉. Nếu có nhiều thẻ cách nhau bởi ` // ` thì giữ nguyên ` // ` giữa các thẻ (ví dụ: 〈Tuyết Thiên Phi〉 // 〈Lục Thanh An – Trạng thái thể xác yêu ma〉).\n\n",
     );
+    prompt.push_str(&format!(
+        "cues[{}]{{id,spk,lst,ori,vi}}:\n",
+        scene.cues.len()
+    ));
 
     for cue in &scene.cues {
         let mode_tag = match cue.speech_mode {
@@ -696,7 +702,16 @@ fn is_speech_mode_marker(field: &str) -> bool {
     .any(|marker| field.contains(marker))
 }
 
-/// Translate a `SceneChunk` using `backend`, validate with `PronounLinter`, and retry on pronoun errors.
+fn contains_han(text: &str) -> bool {
+    text.chars().any(|ch| {
+        matches!(
+            ch as u32,
+            0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x2FA1F
+        )
+    })
+}
+
+/// Translate a `SceneChunk`, validate every cue, and retry transient API or output errors.
 pub async fn translate_scene_with_qa(
     backend: &dyn VlmBackend,
     scene: &SceneChunk,
@@ -705,13 +720,47 @@ pub async fn translate_scene_with_qa(
     max_retries: usize,
 ) -> Result<Vec<FinalSubtitleCue>> {
     let mut feedback: Option<String> = None;
-    let mut last_translated: Vec<TranslatedCue> = Vec::new();
+    let expected_ids = scene.cues.iter().map(|cue| cue.id).collect::<HashSet<_>>();
+    if expected_ids.len() != scene.cues.len() {
+        anyhow::bail!(
+            "Scene {} contains duplicate source cue IDs",
+            scene.scene_index
+        );
+    }
+    let mut accepted: Option<HashMap<usize, TranslatedCue>> = None;
+    let mut last_validation_errors = Vec::new();
 
     for attempt in 0..=max_retries {
         let prompt = build_scene_prompt(scene, genre, graph, feedback.as_deref());
-        let raw_json = backend
+        let raw_json = match backend
             .translate_json(prompt, scene.keyframes.clone())
-            .await?;
+            .await
+        {
+            Ok(response) => response,
+            Err(error) if attempt < max_retries => {
+                tracing::warn!(
+                    "Scene {} API attempt {} failed: {:#}; retrying",
+                    scene.scene_index,
+                    attempt + 1,
+                    error
+                );
+                feedback = Some(
+                    "Lần gọi API trước bị lỗi; hãy tạo lại toàn bộ bản dịch và trả đủ mọi cue."
+                        .to_string(),
+                );
+                tokio::time::sleep(Duration::from_millis(250 * (1u64 << attempt.min(4)))).await;
+                continue;
+            }
+            Err(error) => {
+                return Err(error).with_context(|| {
+                    format!(
+                        "Scene {} translation API failed after {} attempt(s)",
+                        scene.scene_index,
+                        attempt + 1
+                    )
+                });
+            }
+        };
         let parsed = match parse_vlm_json_response(&raw_json) {
             Ok(parsed) => parsed,
             Err(error) if attempt < max_retries => {
@@ -722,8 +771,9 @@ pub async fn translate_scene_with_qa(
                     error
                 );
                 feedback = Some(
-                    "Định dạng đầu ra lần trước không hợp lệ. Hãy trả đúng TOON, mỗi dòng `id|speaker|listener|origin|vi`; không thêm cột. Nếu có nhãn speech mode, bỏ nhãn đó khỏi dòng kết quả.".to_string(),
+                    "Định dạng đầu ra lần trước không hợp lệ. Hãy trả đúng TOON, mỗi dòng `id|speaker|listener|origin|vi`; không thêm cột và trả đủ tất cả cue.".to_string(),
                 );
+                tokio::time::sleep(Duration::from_millis(250 * (1u64 << attempt.min(4)))).await;
                 continue;
             }
             Err(error) => {
@@ -737,75 +787,169 @@ pub async fn translate_scene_with_qa(
         };
 
         let mut errors = Vec::new();
-        for (raw, tr) in scene.cues.iter().zip(parsed.cues.iter()) {
-            if let Err(err) = PronounLinter::validate_cue(graph, raw, tr) {
+        let mut translations = HashMap::new();
+        for translation in parsed.cues {
+            if !expected_ids.contains(&translation.id) {
+                errors.push(format!("Unexpected cue ID {}", translation.id));
+            } else if translations.contains_key(&translation.id) {
+                errors.push(format!("Duplicate cue ID {}", translation.id));
+            } else {
+                translations.insert(translation.id, translation);
+            }
+        }
+
+        for raw in &scene.cues {
+            let Some(translation) = translations.get(&raw.id) else {
+                errors.push(format!("Missing translation for cue {}", raw.id));
+                continue;
+            };
+            if translation.vi_text.trim().is_empty() {
+                errors.push(format!(
+                    "Cue {} has an empty Vietnamese translation",
+                    raw.id
+                ));
+            } else if contains_han(&translation.vi_text) {
+                errors.push(format!(
+                    "Cue {} still contains untranslated Han characters",
+                    raw.id
+                ));
+            }
+            if let Err(err) = PronounLinter::validate_cue(graph, raw, translation) {
                 errors.push(err.to_string());
             }
         }
-        if parsed.cues.len() != scene.cues.len() {
-            errors.push(format!(
-                "Số lượng cue không khớp: cần {}, nhận được {}",
-                scene.cues.len(),
-                parsed.cues.len()
-            ));
-        }
 
-        last_translated = parsed.cues;
         if errors.is_empty() {
+            accepted = Some(translations);
             break;
         }
         tracing::warn!(
-            "Scene {} QA attempt {} failed ({} errors), retrying...",
+            "Scene {} QA attempt {} failed ({} errors){}",
             scene.scene_index,
             attempt + 1,
-            errors.len()
+            errors.len(),
+            if attempt < max_retries {
+                ", retrying..."
+            } else {
+                "; no further retries"
+            }
         );
-        feedback = Some(errors.join("\n"));
+        last_validation_errors = errors.clone();
+        if attempt < max_retries {
+            feedback = Some(errors.join("\n"));
+            tokio::time::sleep(Duration::from_millis(250 * (1u64 << attempt.min(4)))).await;
+        }
     }
 
-    let final_cues = scene
+    let translations = accepted.ok_or_else(|| {
+        anyhow::anyhow!(
+            "Scene {} translation incomplete or invalid after {} attempt(s): {}",
+            scene.scene_index,
+            max_retries + 1,
+            last_validation_errors.join("; ")
+        )
+    })?;
+    scene
         .cues
         .iter()
         .map(|raw| {
-            let tr = last_translated.iter().find(|t| t.id == raw.id);
-            let (speaker_id, listener_id, origin_text, raw_vi) = match tr {
-                Some(t) => (
-                    t.speaker_id.clone(),
-                    t.listener_id.clone(),
-                    t.corrected_origin.clone(),
-                    t.vi_text.as_str(),
-                ),
-                None => (
-                    "UNKNOWN".to_string(),
-                    "LISTENER".to_string(),
-                    raw.raw_text.clone(),
-                    raw.raw_text.as_str(),
-                ),
-            };
-            let restored_vi = raw_vi.replace(" // ", "\n");
+            let translation = translations
+                .get(&raw.id)
+                .context("Validated translation disappeared before cue export")?;
+            let restored_vi = translation.vi_text.replace(" // ", "\n");
             let vi_text = PronounLinter::format_monologue_italics(&restored_vi, raw.is_monologue);
             let cps = calculate_cps(&vi_text, raw.start_ms, raw.end_ms);
-            FinalSubtitleCue {
+            Ok(FinalSubtitleCue {
                 id: raw.id,
                 start_ms: raw.start_ms,
                 end_ms: raw.end_ms,
-                speaker_id,
-                listener_id,
-                origin_text,
+                speaker_id: translation.speaker_id.clone(),
+                listener_id: translation.listener_id.clone(),
+                origin_text: translation.corrected_origin.clone(),
                 vi_text,
                 vtt_settings: raw.vtt_settings.clone(),
                 cps,
                 speech_mode: Some(format!("{:?}", raw.speech_mode).to_lowercase()),
-            }
+            })
         })
-        .collect();
-
-    Ok(final_cues)
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::parse_vlm_json_response;
+    use super::*;
+    use core_types::RawSubtitleCue;
+    use std::collections::VecDeque;
+    use std::sync::Mutex;
+
+    struct MockBackend {
+        responses: Mutex<VecDeque<std::result::Result<String, String>>>,
+        calls: AtomicUsize,
+    }
+
+    impl MockBackend {
+        fn new(responses: Vec<std::result::Result<String, String>>) -> Self {
+            Self {
+                responses: Mutex::new(responses.into()),
+                calls: AtomicUsize::new(0),
+            }
+        }
+    }
+
+    impl VlmBackend for MockBackend {
+        fn name(&self) -> &str {
+            "mock"
+        }
+
+        fn translate_json(
+            &self,
+            _prompt: String,
+            _keyframes: Vec<SharedFrame>,
+        ) -> BoxFuture<'_, Result<String>> {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            let response = self
+                .responses
+                .lock()
+                .expect("mock response queue")
+                .pop_front()
+                .unwrap_or_else(|| Err("mock has no queued response".to_string()));
+            Box::pin(async move { response.map_err(anyhow::Error::msg) })
+        }
+    }
+
+    fn test_scene() -> SceneChunk {
+        SceneChunk {
+            scene_index: 1,
+            start_ms: 0,
+            end_ms: 1_000,
+            is_flashback: false,
+            cues: vec![RawSubtitleCue {
+                id: 1,
+                start_ms: 0,
+                end_ms: 1_000,
+                raw_text: "你好".to_string(),
+                asr_evidence: None,
+                vtt_settings: None,
+                active_face_id: None,
+                is_monologue: false,
+                is_crowd_chorus: false,
+                speech_mode: SpeechMode::DirectDialogue,
+                reverb_score: 0.0,
+            }],
+            keyframes: Vec::new(),
+        }
+    }
+
+    fn test_genre() -> GenreProfile {
+        GenreProfile::from_toml_str(
+            r#"[meta]
+genre_id = "test"
+display_name = "Test"
+style_guide = "Natural Vietnamese"
+"#,
+        )
+        .expect("valid test genre")
+    }
 
     #[test]
     fn parses_cue_prefixed_toon_and_optional_speech_mode_column() {
@@ -829,5 +973,79 @@ mod tests {
         assert_eq!(parsed.cues.len(), 1);
         assert_eq!(parsed.cues[0].id, 1);
         assert_eq!(parsed.cues[0].vi_text, "Xin chào");
+    }
+
+    #[tokio::test]
+    async fn retries_api_error_and_returns_complete_translation() {
+        let backend = MockBackend::new(vec![
+            Err("temporary API error".to_string()),
+            Ok("1|A|B|你好|Xin chào".to_string()),
+        ]);
+        let scene = test_scene();
+        let genre = test_genre();
+        let graph = DirectedRelationshipGraph::new();
+
+        let cues = translate_scene_with_qa(&backend, &scene, &genre, &graph, 1)
+            .await
+            .expect("second API attempt should complete");
+
+        assert_eq!(backend.calls.load(Ordering::Relaxed), 2);
+        assert_eq!(cues.len(), 1);
+        assert_eq!(cues[0].vi_text, "Xin chào");
+    }
+
+    #[tokio::test]
+    async fn rejects_missing_or_untranslated_cues_instead_of_falling_back_to_source() {
+        let scene = test_scene();
+        let genre = test_genre();
+        let graph = DirectedRelationshipGraph::new();
+        let missing = MockBackend::new(vec![Ok("2|A|B|你好|Xin chào".to_string())]);
+        let error = translate_scene_with_qa(&missing, &scene, &genre, &graph, 0)
+            .await
+            .expect_err("missing source cue must fail explicitly");
+        assert!(error.to_string().contains("Missing translation for cue 1"));
+
+        let untranslated = MockBackend::new(vec![Ok("1|A|B|你好|你好".to_string())]);
+        let error = translate_scene_with_qa(&untranslated, &scene, &genre, &graph, 0)
+            .await
+            .expect_err("Hanzi in Vietnamese output must fail explicitly");
+        assert!(error.to_string().contains("untranslated Han characters"));
+    }
+
+    #[tokio::test]
+    async fn aligns_out_of_order_api_rows_by_cue_id() {
+        let mut scene = test_scene();
+        scene.end_ms = 2_000;
+        scene.cues.push(RawSubtitleCue {
+            id: 2,
+            start_ms: 1_000,
+            end_ms: 2_000,
+            raw_text: "再见".to_string(),
+            asr_evidence: None,
+            vtt_settings: None,
+            active_face_id: None,
+            is_monologue: false,
+            is_crowd_chorus: false,
+            speech_mode: SpeechMode::DirectDialogue,
+            reverb_score: 0.0,
+        });
+        let backend = MockBackend::new(vec![Ok(
+            "2|A|B|再见|Tạm biệt\n1|A|B|你好|Xin chào".to_string()
+        )]);
+        let genre = test_genre();
+        let graph = DirectedRelationshipGraph::new();
+        let prompt = build_scene_prompt(&scene, &genre, &graph, None);
+        assert!(prompt.contains("cues[2]{id,spk,lst,ori,vi}:"));
+
+        let cues = translate_scene_with_qa(&backend, &scene, &genre, &graph, 0)
+            .await
+            .expect("all cue IDs should be reconciled regardless of response order");
+
+        assert_eq!(
+            cues.iter().map(|cue| cue.id).collect::<Vec<_>>(),
+            vec![1, 2]
+        );
+        assert_eq!(cues[0].vi_text, "Xin chào");
+        assert_eq!(cues[1].vi_text, "Tạm biệt");
     }
 }

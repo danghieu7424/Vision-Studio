@@ -20,9 +20,24 @@ export function renderProjectImport(genres, onComplete) {
     const genreId = panel.querySelector("#genreSelect").value;
     const statusEl = panel.querySelector("#jobStatus");
     statusEl.textContent = "Processing...";
-    const result = await startTranslation({ video_path: videoPath, genre_id: genreId });
-    statusEl.textContent = `${result.status}: ${result.message} (${result.cues_count} cues)`;
-    if (onComplete) onComplete();
+    statusEl.setAttribute("role", "status");
+    try {
+      const result = await startTranslation({ video_path: videoPath, genre_id: genreId });
+      statusEl.textContent = `${result.status}: ${result.message} (${result.cues_count} cues)`;
+      if (onComplete) {
+        try {
+          await onComplete();
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          statusEl.textContent = `Translation completed, but cue refresh failed: ${message}`;
+          statusEl.setAttribute("role", "alert");
+        }
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      statusEl.textContent = `Translation failed: ${message}`;
+      statusEl.setAttribute("role", "alert");
+    }
   });
 
   panel.querySelector("div").appendChild(btn);

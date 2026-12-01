@@ -59,6 +59,7 @@ cargo run --package desktop-app -- --cli --input input/S02E001.mp4 --output outp
 
 ## Giới hạn hiện tại
 
-- Bộ lọc watermark chỉ xét text OCR lặp cách nhau theo ngưỡng cấu hình hoặc tồn tại lâu; VLM chỉ xóa dòng có phân loại overlay và độ tin cậy cao. Cue OCR gốc, cue một ký tự và các dòng còn lại trong cùng cue được giữ nguyên; kết quả kèm `OCR/caption_filter_report.json`.
+- Bộ lọc watermark chỉ xét OCR ở track caption `line:20%`; track subtitle thoại `line:90%` không được đưa vào danh sách để xóa. VLM chỉ xóa dòng caption được phân loại overlay với độ tin cậy cao; cue gốc, cue một ký tự và các dòng còn lại trong cùng cue được giữ nguyên. Kết quả kèm `OCR/caption_filter_report.json`.
+- Blind inference v0.5 trên EP06 là đầu ra của mô hình đa phương thức, không phải lần chạy OCR: `UTT` là thoại và `TXT` là text màn hình. Dùng `OCR/subtitles.zh.vtt`, `OCR/captions.zh.vtt` cùng `OCR/caption_filter_report.json` để xác nhận một dòng là subtitle hay watermark; không suy luận nhãn OCR từ artifact train/inference.
 - Sherpa/Whisper là hai nguồn chứng cứ riêng; Sherpa không được gộp thành cue cuối. Whisper mặc định không chạy; bật bằng `[asr].whisper_enabled = true` khi cần. ASR vẫn có thể nhầm từ đồng âm, nên kết quả phải được đối chiếu OCR/ngữ cảnh.
 - Windows `cargo test --workspace` hiện có thể thất bại khi linker trộn runtime MSVC tĩnh/động từ các phụ thuộc native `core-tts`/`ort`; `cargo check` và strict Clippy là cổng kiểm tra riêng, không thay thế việc chạy thử bản release.

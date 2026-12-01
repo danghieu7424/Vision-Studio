@@ -19,7 +19,15 @@ export async function startTranslation(payload) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  return res.json();
+  const result = await res.json();
+  if (!res.ok || result.status === "error") {
+    throw new Error(
+      typeof result.message === "string"
+        ? result.message
+        : `Translation request failed (${res.status} ${res.statusText})`
+    );
+  }
+  return result;
 }
 
 export async function upsertDirectedEdge(edge) {

@@ -731,7 +731,7 @@ async fn classify_recurrent_ocr_cues(
     force_review: bool,
 ) -> anyhow::Result<(Vec<RawSubtitleCue>, CaptionFilterReport)> {
     let candidates = if options.enabled {
-        find_recurrent_text_candidates(
+        find_recurrent_caption_candidates(
             ocr_cues,
             RecurrenceSettings {
                 min_occurrences: options.min_occurrences,
@@ -759,7 +759,7 @@ async fn classify_recurrent_ocr_cues(
     if !force_review
         && let Ok(contents) = std::fs::read_to_string(report_path)
         && let Ok(cached) = serde_json::from_str::<CaptionFilterReport>(&contents)
-        && cached.version == 2
+        && cached.version == 3
         && cached.signature == signature
     {
         let filtered = apply_caption_filter_report(ocr_cues, &cached);
@@ -911,7 +911,7 @@ async fn classify_recurrent_ocr_cues(
     removed_cue_ids.sort_unstable();
     removed_cue_ids.dedup();
     let report = CaptionFilterReport {
-        version: 2,
+        version: 3,
         signature,
         candidates: reviews,
         removed_cue_ids,
@@ -922,6 +922,18 @@ async fn classify_recurrent_ocr_cues(
     };
     let filtered = apply_caption_filter_report(ocr_cues, &report);
     Ok((filtered, report))
+}
+
+fn find_recurrent_caption_candidates(
+    ocr_cues: &[RawSubtitleCue],
+    settings: RecurrenceSettings,
+) -> Vec<core_perception::ocr::caption_filter::RecurrentTextCandidate> {
+    let captions = ocr_cues
+        .iter()
+        .filter(|cue| cue.vtt_settings.as_deref() == Some("line:20%"))
+        .cloned()
+        .collect::<Vec<_>>();
+    find_recurrent_text_candidates(&captions, settings)
 }
 
 fn normalize_caption_line(text: &str) -> String {
@@ -952,6 +964,44 @@ mod caption_filter_tests {
     use super::*;
     use core_types::SpeechMode;
 
+    fn cue(id: usize, start_ms: u64, text: &str, position: &str) -> RawSubtitleCue {
+        RawSubtitleCue {
+            id,
+            start_ms,
+            end_ms: start_ms + 500,
+            raw_text: text.to_string(),
+            asr_evidence: None,
+            vtt_settings: Some(position.to_string()),
+            active_face_id: None,
+            is_monologue: false,
+            is_crowd_chorus: false,
+            speech_mode: SpeechMode::DirectDialogue,
+            reverb_score: 0.0,
+        }
+    }
+
+    #[test]
+    fn watermark_candidates_only_include_caption_track_not_dialogue_subtitles() {
+        let cues = vec![
+            cue(1, 1_000, "Repeated dialogue", "line:90%"),
+            cue(2, 15_000, "Repeated dialogue", "line:90%"),
+            cue(3, 1_000, "Channel logo", "line:20%"),
+            cue(4, 15_000, "Channel logo", "line:20%"),
+        ];
+        let candidates = find_recurrent_caption_candidates(
+            &cues,
+            RecurrenceSettings {
+                min_occurrences: 2,
+                min_separation_ms: 8_000,
+                long_dwell_ms: 20_000,
+            },
+        );
+
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].text, "Channel logo");
+        assert_eq!(candidates[0].cue_ids, vec![3, 4]);
+    }
+
     #[test]
     fn caption_filter_edits_only_matching_line_and_keeps_cue_timing() {
         let cue = RawSubtitleCue {
@@ -968,7 +1018,7 @@ mod caption_filter_tests {
             reverb_score: 0.0,
         };
         let report = CaptionFilterReport {
-            version: 2,
+            version: 3,
             signature: 0,
             candidates: Vec::new(),
             removed_cue_ids: Vec::new(),

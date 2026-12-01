@@ -42,6 +42,8 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 - Hardened chunk stitching to search the complete overlap window, so an interleaved `line:20%` caption cannot prevent duplicate dialogue coalescing.
 
 ### Fixed
+- `core-vlm` retries transient API/structured-output failures, validates cue IDs and complete Vietnamese translations, and returns explicit errors instead of silently substituting source text; the UI now reports translation and cue-refresh failures.
+- Watermark recurrence candidates now come only from the OCR caption track (`line:20%`), never dialogue subtitles (`line:90%`); caption-filter report version 3 invalidates cached classifications from the previous behavior.
 - `core-types` now warns and skips `UTT`/`TXT` cues with non-positive duration instead of aborting episode stitching; the final sample evaluator uses greedy decoding and tokenizer EOS/PAD IDs, and both blind runners enforce `S[0-9]{2}` or `S_UNKNOWN`.
 - Added the missing `re` import to the v0.5 training script's strict speaker-ID validator after the first Kaggle run exposed the startup `NameError`.
 - Synchronized the corrected EP04-EP06 subtitle sources, including EP06's `00:01:32.003` `line:90%` setting; no Kaggle upload was performed.
