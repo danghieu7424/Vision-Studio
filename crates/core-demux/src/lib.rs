@@ -13,6 +13,6 @@ pub use mix::{
     write_wav_f32,
 };
 pub use pipeline::{
-    DubMixOutput, build_dub_mix, build_dub_mix_with_progress, ensure_audio_stems,
-    ensure_audio_stems_with_progress, resolve_mdx_model,
+    DubMixOutput, build_dub_mix, build_dub_mix_with_progress, build_dub_mix_with_stage_progress,
+    ensure_audio_stems, ensure_audio_stems_with_progress, resolve_mdx_model,
 };

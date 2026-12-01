@@ -86,6 +86,19 @@ pub fn transcribe_wav_with_whisper(
     model_path: &Path,
     language: &str,
 ) -> Result<Vec<RawSubtitleCue>> {
+    transcribe_wav_with_whisper_with_progress(wav_path, model_path, language, |_, _| {})
+}
+
+/// Run Whisper and report completed VAD segments against their known total.
+pub fn transcribe_wav_with_whisper_with_progress<F>(
+    wav_path: &Path,
+    model_path: &Path,
+    language: &str,
+    mut on_progress: F,
+) -> Result<Vec<RawSubtitleCue>>
+where
+    F: FnMut(usize, usize),
+{
     let mut reader = WavReader::open(wav_path)
         .with_context(|| format!("Failed to open WAV file: {}", wav_path.display()))?;
     let spec = reader.spec();
@@ -103,6 +116,8 @@ pub fn transcribe_wav_with_whisper(
     if segments.is_empty() {
         return Ok(Vec::new());
     }
+    let total_segments = segments.len();
+    on_progress(0, total_segments);
 
     let mut ctx_params = WhisperContextParameters::default();
     ctx_params.use_gpu(false);
@@ -129,8 +144,9 @@ pub fn transcribe_wav_with_whisper(
     params.set_split_on_word(true);
 
     let mut cues = Vec::new();
-    for seg in segments {
+    for (segment_index, seg) in segments.into_iter().enumerate() {
         if state.full(params.clone(), &seg.samples).is_err() {
+            on_progress(segment_index + 1, total_segments);
             continue;
         }
         let n = state.full_n_segments();
@@ -190,6 +206,7 @@ pub fn transcribe_wav_with_whisper(
                 reverb_score: 0.0,
             });
         }
+        on_progress(segment_index + 1, total_segments);
     }
 
     Ok(cues)

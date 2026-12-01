@@ -138,6 +138,50 @@ pub fn synthesize_aligned_dub(
     threads: usize,
     total_video_ms: u64,
 ) -> Result<DubbingOutput> {
+    synthesize_aligned_dub_with_progress(
+        vi_cues,
+        zh_cues,
+        tts_model_dir,
+        tts_tmp_dir,
+        voice,
+        threads,
+        total_video_ms,
+        |_, _| {},
+        |_, _| {},
+    )
+}
+
+/// Synthesize dialogue cues and report cue and AAC chunk progress.
+#[allow(clippy::too_many_arguments)]
+pub fn synthesize_aligned_dub_with_progress<F, G>(
+    vi_cues: &[FinalSubtitleCue],
+    zh_cues: &[RawSubtitleCue],
+    tts_model_dir: &Path,
+    tts_tmp_dir: &Path,
+    voice: &str,
+    threads: usize,
+    total_video_ms: u64,
+    mut on_cue_progress: F,
+    mut on_encode_progress: G,
+) -> Result<DubbingOutput>
+where
+    F: FnMut(usize, usize),
+    G: FnMut(usize, usize),
+{
+    let mut dialogue_cues: Vec<&FinalSubtitleCue> = vi_cues
+        .iter()
+        .filter(|c| c.vtt_settings.as_deref() != Some("line:20%"))
+        .collect();
+    dialogue_cues.sort_by_key(|cue| (cue.start_ms, cue.end_ms, cue.id));
+    tracing::info!(
+        "[TTS] Synthesizing {} dialogue cues in RAM with voice '{}'",
+        dialogue_cues.len(),
+        voice
+    );
+    if !dialogue_cues.is_empty() {
+        on_cue_progress(0, dialogue_cues.len());
+    }
+
     let batch_dir = tts_tmp_dir.join("Batch");
     std::fs::create_dir_all(&batch_dir)?;
 
@@ -165,17 +209,6 @@ pub fn synthesize_aligned_dub(
         voice, MAX_TTS_SPEED
     );
 
-    let mut dialogue_cues: Vec<&FinalSubtitleCue> = vi_cues
-        .iter()
-        .filter(|c| c.vtt_settings.as_deref() != Some("line:20%"))
-        .collect();
-    dialogue_cues.sort_by_key(|cue| (cue.start_ms, cue.end_ms, cue.id));
-    tracing::info!(
-        "[TTS] Synthesizing {} dialogue cues in RAM with voice '{}'",
-        dialogue_cues.len(),
-        voice
-    );
-
     for (cue_index, cue) in dialogue_cues.iter().enumerate() {
         let clean_text = cue
             .vi_text
@@ -184,6 +217,7 @@ pub fn synthesize_aligned_dub(
             .replace('\n', " ");
         let normalized = normalize(&clean_text);
         if normalized.trim().is_empty() {
+            on_cue_progress(cue_index + 1, dialogue_cues.len());
             continue;
         }
 
@@ -259,13 +293,18 @@ pub fn synthesize_aligned_dub(
             overrun_ms,
             text: clean_text,
         });
+        on_cue_progress(cue_index + 1, dialogue_cues.len());
     }
 
     let total_samples = ((total_video_ms as u128 * SAMPLE_RATE as u128) / 1000) as usize;
     timeline_samples.resize(timeline_samples.len().max(total_samples), 0.0);
 
     let align_aac_path = tts_tmp_dir.join("align.aac");
-    encode_f32_pcm_pipe_to_aac(&timeline_samples, &align_aac_path)?;
+    encode_f32_pcm_pipe_to_aac_with_progress(
+        &timeline_samples,
+        &align_aac_path,
+        &mut on_encode_progress,
+    )?;
 
     let manifest_path = batch_dir.join("dub_manifest.json");
     std::fs::write(
@@ -288,7 +327,11 @@ pub fn synthesize_aligned_dub(
     })
 }
 
-fn encode_f32_pcm_pipe_to_aac(samples: &[f32], out_aac: &Path) -> Result<()> {
+fn encode_f32_pcm_pipe_to_aac_with_progress(
+    samples: &[f32],
+    out_aac: &Path,
+    on_progress: &mut impl FnMut(usize, usize),
+) -> Result<()> {
     let mut child = Command::new("ffmpeg")
         .args([
             "-y", "-v", "error", "-f", "s16le", "-ar", "48000", "-ac", "1", "-i", "pipe:0", "-c:a",
@@ -300,18 +343,27 @@ fn encode_f32_pcm_pipe_to_aac(samples: &[f32], out_aac: &Path) -> Result<()> {
         .spawn()
         .context("Failed to spawn ffmpeg for in-RAM AAC encoding")?;
 
+    let total_chunks = samples.len().div_ceil(8192).max(1);
+    let report_every = (total_chunks / 100).max(1);
     {
         let mut stdin = child
             .stdin
             .take()
             .context("Failed to open ffmpeg stdin for PCM pipe")?;
-        for chunk in samples.chunks(8192) {
+        on_progress(0, total_chunks);
+        for (index, chunk) in samples.chunks(8192).enumerate() {
             let pcm = f32_to_i16_pcm(chunk);
             let mut raw_bytes = Vec::with_capacity(pcm.len() * 2);
             for sample in pcm {
                 raw_bytes.extend_from_slice(&sample.to_le_bytes());
             }
             stdin.write_all(&raw_bytes)?;
+            let completed_chunks = index + 1;
+            if completed_chunks < total_chunks
+                && (completed_chunks % report_every == 0 || completed_chunks == total_chunks - 1)
+            {
+                on_progress(completed_chunks, total_chunks);
+            }
         }
     }
 
@@ -322,6 +374,7 @@ fn encode_f32_pcm_pipe_to_aac(samples: &[f32], out_aac: &Path) -> Result<()> {
             String::from_utf8_lossy(&output.stderr)
         );
     }
+    on_progress(total_chunks, total_chunks);
     Ok(())
 }
 

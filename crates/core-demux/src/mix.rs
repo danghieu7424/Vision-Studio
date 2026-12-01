@@ -481,6 +481,21 @@ pub fn render_mix(
     freezes: &[VideoFreezeSegment],
     config: &MixConfig,
 ) -> Result<(Stereo, MixStats)> {
+    render_mix_with_progress(dub, vocals, background, freezes, config, |_, _| {})
+}
+
+/// Render the final dub mix and report progress over its known frame count.
+pub fn render_mix_with_progress<F>(
+    dub: Option<&Stereo>,
+    vocals: &Stereo,
+    background: &Stereo,
+    freezes: &[VideoFreezeSegment],
+    config: &MixConfig,
+    mut on_progress: F,
+) -> Result<(Stereo, MixStats)>
+where
+    F: FnMut(usize, usize),
+{
     let sr = background.sample_rate;
     if vocals.sample_rate != sr {
         bail!(
@@ -515,6 +530,10 @@ pub fn render_mix(
     let mut peak_after = 0.0f32;
     let mut over = 0u64;
     let mut duck_frames = 0u64;
+    let report_every = (total / 100).max(1);
+    if total > 0 {
+        on_progress(0, total);
+    }
 
     for i in 0..total {
         let d = dub
@@ -546,6 +565,9 @@ pub fn render_mix(
             out[ch] = y;
         }
         frames.push(out);
+        if (i + 1) % report_every == 0 || i + 1 == total {
+            on_progress(i + 1, total);
+        }
     }
 
     let mix = Stereo {
@@ -592,6 +614,20 @@ pub fn encode_aac_pipe(
     bitrate_kbps: u32,
     target_duration_sec: Option<f64>,
 ) -> Result<()> {
+    encode_aac_pipe_with_progress(audio, output, bitrate_kbps, target_duration_sec, |_, _| {})
+}
+
+/// Encode AAC from the known frame count and report completed PCM input chunks.
+pub fn encode_aac_pipe_with_progress<F>(
+    audio: &Stereo,
+    output: &Path,
+    bitrate_kbps: u32,
+    target_duration_sec: Option<f64>,
+    mut on_progress: F,
+) -> Result<()>
+where
+    F: FnMut(usize, usize),
+{
     if let Some(parent) = output.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -632,12 +668,23 @@ pub fn encode_aac_pipe(
             .stdin
             .as_mut()
             .context("ffmpeg stdin không khả dụng")?;
-        let mut bytes = Vec::with_capacity(audio.frames.len() * 8);
-        for frame in &audio.frames {
-            bytes.extend_from_slice(&frame[0].to_le_bytes());
-            bytes.extend_from_slice(&frame[1].to_le_bytes());
+        let total_chunks = audio.frames.len().div_ceil(8192).max(1);
+        let report_every = (total_chunks / 100).max(1);
+        on_progress(0, total_chunks);
+        for (index, chunk) in audio.frames.chunks(8192).enumerate() {
+            let mut bytes = Vec::with_capacity(chunk.len() * 8);
+            for frame in chunk {
+                bytes.extend_from_slice(&frame[0].to_le_bytes());
+                bytes.extend_from_slice(&frame[1].to_le_bytes());
+            }
+            stdin.write_all(&bytes)?;
+            let completed_chunks = index + 1;
+            if completed_chunks < total_chunks
+                && (completed_chunks % report_every == 0 || completed_chunks == total_chunks - 1)
+            {
+                on_progress(completed_chunks, total_chunks);
+            }
         }
-        stdin.write_all(&bytes)?;
     }
 
     let out = child.wait_with_output()?;
@@ -647,6 +694,8 @@ pub fn encode_aac_pipe(
             String::from_utf8_lossy(&out.stderr).trim()
         );
     }
+    let total_chunks = audio.frames.len().div_ceil(8192).max(1);
+    on_progress(total_chunks, total_chunks);
     Ok(())
 }
 
@@ -679,6 +728,24 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn render_mix_reports_frame_progress_through_completion() {
+        let track = stereo(12, 48_000);
+        let mut updates = Vec::new();
+        let result = render_mix_with_progress(
+            None,
+            &track,
+            &track,
+            &[],
+            &MixConfig::default(),
+            |current, total| updates.push((current, total)),
+        );
+
+        assert!(result.is_ok());
+        assert_eq!(updates.first(), Some(&(0, 12)));
+        assert_eq!(updates.last(), Some(&(12, 12)));
     }
 
     #[test]

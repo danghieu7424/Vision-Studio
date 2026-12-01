@@ -26,14 +26,28 @@ pub fn transcribe_wav_with_sherpa(
     model_dir: &Path,
     language: Option<&str>,
 ) -> Result<Vec<RawSubtitleCue>> {
+    transcribe_wav_with_sherpa_with_progress(wav_path, model_dir, language, |_, _| {})
+}
+
+/// Run SenseVoice and report completed VAD segments against their known total.
+pub fn transcribe_wav_with_sherpa_with_progress<F>(
+    wav_path: &Path,
+    model_dir: &Path,
+    language: Option<&str>,
+    mut on_progress: F,
+) -> Result<Vec<RawSubtitleCue>>
+where
+    F: FnMut(usize, usize),
+{
     let (sample_rate, samples) = read_vocal_samples(wav_path)?;
     let segments = segment_speech_energy_vad(&samples, sample_rate);
     if segments.is_empty() {
         return Ok(Vec::new());
     }
 
+    on_progress(0, segments.len());
     let recognizer = create_sense_voice_recognizer(model_dir, language)?;
-    decode_segments(&recognizer, sample_rate, segments, 0)
+    decode_segments(&recognizer, sample_rate, segments, 0, &mut on_progress)
 }
 
 /// Build OCR-aligned windows from dialogue cues, extending and merging their audio ranges.
@@ -84,16 +98,38 @@ pub fn transcribe_wav_windows_with_sherpa(
     language: Option<&str>,
     windows: &[SherpaAudioWindow],
 ) -> Result<Vec<SherpaWindowResult>> {
+    transcribe_wav_windows_with_sherpa_with_progress(
+        wav_path,
+        model_dir,
+        language,
+        windows,
+        |_, _| {},
+    )
+}
+
+/// Run SenseVoice on OCR-aligned windows and report each completed window.
+pub fn transcribe_wav_windows_with_sherpa_with_progress<F>(
+    wav_path: &Path,
+    model_dir: &Path,
+    language: Option<&str>,
+    windows: &[SherpaAudioWindow],
+    mut on_progress: F,
+) -> Result<Vec<SherpaWindowResult>>
+where
+    F: FnMut(usize, usize),
+{
     if windows.is_empty() {
         return Ok(Vec::new());
     }
+    on_progress(0, windows.len());
     let (sample_rate, samples) = read_vocal_samples(wav_path)?;
     let recognizer = create_sense_voice_recognizer(model_dir, language)?;
     let sample_rate_u64 = u64::from(sample_rate);
 
     windows
         .iter()
-        .map(|window| {
+        .enumerate()
+        .map(|(index, window)| {
             if window.end_ms <= window.start_ms {
                 bail!(
                     "Sherpa OCR window has invalid range {}..{} ms",
@@ -128,7 +164,14 @@ pub fn transcribe_wav_windows_with_sherpa(
             }
             let window_samples = &samples[start_sample..end_sample];
             let segments = segment_speech_energy_vad(window_samples, sample_rate);
-            let cues = decode_segments(&recognizer, sample_rate, segments, window.start_ms)?;
+            let cues = decode_segments(
+                &recognizer,
+                sample_rate,
+                segments,
+                window.start_ms,
+                &mut |_, _| {},
+            )?;
+            on_progress(index + 1, windows.len());
             Ok(SherpaWindowResult {
                 window: window.clone(),
                 cues,
@@ -188,32 +231,33 @@ fn decode_segments(
     sample_rate: u32,
     segments: Vec<crate::SpeechSegment>,
     offset_ms: u64,
+    on_progress: &mut impl FnMut(usize, usize),
 ) -> Result<Vec<RawSubtitleCue>> {
     let mut cues = Vec::new();
-    for segment in segments {
+    let total_segments = segments.len();
+    for (index, segment) in segments.into_iter().enumerate() {
         let stream = recognizer.create_stream();
         stream.accept_waveform(sample_rate as i32, &segment.samples);
         recognizer.decode(&stream);
-        let Some(result) = stream.get_result() else {
-            continue;
-        };
-        let text = clean_sensevoice_tags(&result.text);
-        if text.is_empty() {
-            continue;
+        if let Some(result) = stream.get_result() {
+            let text = clean_sensevoice_tags(&result.text);
+            if !text.is_empty() {
+                cues.push(RawSubtitleCue {
+                    id: cues.len() + 1,
+                    start_ms: segment.start_ms.saturating_add(offset_ms),
+                    end_ms: segment.end_ms.saturating_add(offset_ms),
+                    raw_text: text,
+                    asr_evidence: None,
+                    vtt_settings: Some("line:90%".to_string()),
+                    active_face_id: None,
+                    is_monologue: false,
+                    is_crowd_chorus: false,
+                    speech_mode: SpeechMode::DirectDialogue,
+                    reverb_score: 0.0,
+                });
+            }
         }
-        cues.push(RawSubtitleCue {
-            id: cues.len() + 1,
-            start_ms: segment.start_ms.saturating_add(offset_ms),
-            end_ms: segment.end_ms.saturating_add(offset_ms),
-            raw_text: text,
-            asr_evidence: None,
-            vtt_settings: Some("line:90%".to_string()),
-            active_face_id: None,
-            is_monologue: false,
-            is_crowd_chorus: false,
-            speech_mode: SpeechMode::DirectDialogue,
-            reverb_score: 0.0,
-        });
+        on_progress(index + 1, total_segments);
     }
     Ok(cues)
 }

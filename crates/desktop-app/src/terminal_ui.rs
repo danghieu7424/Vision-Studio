@@ -12,7 +12,7 @@ use ratatui::{
     layout::{Constraint, Direction, Layout},
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Paragraph},
+    widgets::{Block, BorderType, Borders, Paragraph},
 };
 use std::{
     collections::VecDeque,
@@ -183,7 +183,7 @@ pub(crate) async fn run_tui_mode(args: Vec<String>) -> Result<()> {
                 .direction(Direction::Vertical)
                 .constraints([
                     Constraint::Length(3),
-                    Constraint::Length(5),
+                    Constraint::Length(4),
                     Constraint::Min(4),
                     Constraint::Length(1),
                 ])
@@ -211,6 +211,7 @@ pub(crate) async fn run_tui_mode(args: Vec<String>) -> Result<()> {
             let progress_area = Block::default()
                 .title(" Pipeline ")
                 .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
                 .border_style(Style::default().fg(Theme::NEUTRAL_100));
             let task_area = progress_area.inner(layout[1]);
             frame.render_widget(progress_area, layout[1]);

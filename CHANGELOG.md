@@ -13,6 +13,8 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 ### Fixed
 - Chuyển thanh tiến trình sang cập nhật chunk MDX-Net thực tế; chỉ dùng spinner cho công đoạn chưa có tổng số bước xác định.
 - Tô màu timestamp và mức độ log theo severity để gần với giao diện mẫu TUI hơn.
+- Bo góc khung Pipeline, giữ khung đúng bốn dòng và thêm dấu `...` khi nội dung log vượt chiều rộng.
+- Báo tiến độ OCR theo frame, Whisper/Sherpa theo đoạn hoặc cửa sổ, lọc caption theo ứng viên, TTS theo cue/chunk AAC, dịch theo cảnh và mix theo frame/chunk AAC.
 
 ## [0.7.3] — 2026-12-01
 

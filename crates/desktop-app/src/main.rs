@@ -10,7 +10,8 @@ use axum::{
     routing::{get, post},
 };
 use core_demux::{
-    MIX_RENDER_VERSION, MixConfig, build_dub_mix_with_progress, ensure_audio_stems_with_progress,
+    MIX_RENDER_VERSION, MixConfig, build_dub_mix_with_stage_progress,
+    ensure_audio_stems_with_progress,
 };
 use core_ingestion::{
     chunk_cues_into_scenes_with_limit, detect_scene_cuts, extract_audio_16khz_mono,
@@ -24,16 +25,16 @@ use core_perception::{
     ocr::{
         NormalizedRoi, OcrRoiConfig,
         caption_filter::{RecurrenceSettings, find_recurrent_text_candidates},
-        export_raw_vtt, extract_ocr_separated, merge_ocr_and_asr_cues,
+        export_raw_vtt, extract_ocr_separated_with_progress, merge_ocr_and_asr_cues,
     },
     sherpa::{
-        SherpaWindowResult, build_sherpa_ocr_windows, transcribe_wav_windows_with_sherpa,
-        transcribe_wav_with_sherpa,
+        SherpaWindowResult, build_sherpa_ocr_windows,
+        transcribe_wav_windows_with_sherpa_with_progress, transcribe_wav_with_sherpa_with_progress,
     },
-    transcribe_wav_with_whisper,
+    transcribe_wav_with_whisper_with_progress,
 };
 use core_qa::export_vi_vtt;
-use core_tts::synthesize_aligned_dub;
+use core_tts::synthesize_aligned_dub_with_progress;
 use core_types::{AsrEvidence, DirectedPronounEdge, FinalSubtitleCue, RawSubtitleCue, SharedFrame};
 use core_vlm::{
     GeminiVlmBackend, GlossaryFallbackBackend, OllamaVlmBackend, OpenAiCompatibleBackend,
@@ -859,7 +860,11 @@ fn build_vlm_backend(
     }
 }
 
-async fn classify_recurrent_ocr_cues(
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The helper receives separate filter inputs and its progress callback"
+)]
+async fn classify_recurrent_ocr_cues<F>(
     backend: &dyn VlmBackend,
     video_path: &Path,
     ocr_cues: &[RawSubtitleCue],
@@ -867,7 +872,11 @@ async fn classify_recurrent_ocr_cues(
     report_path: &Path,
     options: CaptionFilterOptions,
     force_review: bool,
-) -> anyhow::Result<(Vec<RawSubtitleCue>, CaptionFilterReport)> {
+    mut on_progress: F,
+) -> anyhow::Result<(Vec<RawSubtitleCue>, CaptionFilterReport)>
+where
+    F: FnMut(usize, usize),
+{
     let candidates = if options.enabled {
         find_recurrent_caption_candidates(
             ocr_cues,
@@ -880,6 +889,8 @@ async fn classify_recurrent_ocr_cues(
     } else {
         Vec::new()
     };
+    let total_candidates = candidates.len().max(1);
+    on_progress(0, total_candidates);
     let signature_payload = serde_json::to_vec(&(
         &candidates,
         asr_cues,
@@ -901,6 +912,7 @@ async fn classify_recurrent_ocr_cues(
         && cached.signature == signature
     {
         let filtered = apply_caption_filter_report(ocr_cues, &cached);
+        on_progress(total_candidates, total_candidates);
         return Ok((filtered, cached));
     }
 
@@ -910,7 +922,7 @@ async fn classify_recurrent_ocr_cues(
     let mut removed_cue_ids = Vec::new();
     let mut edits = HashMap::<usize, String>::new();
 
-    for candidate in candidates {
+    for (candidate_index, candidate) in candidates.into_iter().enumerate() {
         let candidate_cues: Vec<&RawSubtitleCue> = candidate
             .cue_ids
             .iter()
@@ -1044,6 +1056,10 @@ async fn classify_recurrent_ocr_cues(
             }
         }
         reviews.push(review);
+        on_progress(candidate_index + 1, total_candidates);
+    }
+    if reviews.is_empty() {
+        on_progress(1, 1);
     }
 
     removed_cue_ids.sort_unstable();
@@ -1506,8 +1522,18 @@ async fn process_video_pipeline(
     report_pipeline_loading(opts, "OCR", "Đọc hoặc trích xuất cue OCR");
     let ocr_cues = if ocr_cache.exists() && !opts.force_ocr {
         let txt = std::fs::read_to_string(&ocr_cache)?;
-        serde_json::from_str(&txt)?
+        let cues: Vec<RawSubtitleCue> = serde_json::from_str(&txt)?;
+        report_pipeline_progress_with_unit(
+            opts,
+            "OCR",
+            1,
+            1,
+            "cue",
+            format!("Dùng cache, {} cue OCR", cues.len()),
+        );
+        cues
     } else {
+        let mut reported_progress = false;
         let separated = orchestrator.run_phase1(&ocr_model_dir, |_| {
             tracing::info!(
                 "Running native PaddleOCR ONNX ({}, sub={}fps, cap={}fps) on '{}'",
@@ -1516,7 +1542,23 @@ async fn process_video_pipeline(
                 opts.roi_cfg.caption_fps,
                 video_path.display()
             );
-            extract_ocr_separated(video_path, &ocr_model_dir, &opts.roi_cfg, Some(duration_ms))
+            extract_ocr_separated_with_progress(
+                video_path,
+                &ocr_model_dir,
+                &opts.roi_cfg,
+                Some(duration_ms),
+                |current, total| {
+                    reported_progress = true;
+                    report_pipeline_progress_with_unit(
+                        opts,
+                        "OCR",
+                        current,
+                        total,
+                        "frame",
+                        format!("Frame {current}/{total}"),
+                    );
+                },
+            )
         })?;
         std::fs::write(
             ocr_dir.join("subtitles.zh.vtt"),
@@ -1528,27 +1570,62 @@ async fn process_video_pipeline(
         )?;
         let cues = separated.combined_sorted();
         std::fs::write(&ocr_cache, serde_json::to_string_pretty(&cues)?)?;
+        if !reported_progress {
+            report_pipeline_progress_with_unit(
+                opts,
+                "OCR",
+                1,
+                1,
+                "frame",
+                format!("Hoàn tất, {} cue OCR", cues.len()),
+            );
+        }
         cues
     };
-    report_pipeline_progress(opts, "OCR", 1, 1, format!("{} cue OCR", ocr_cues.len()));
 
     report_pipeline_loading(opts, "Whisper ASR", "Đối chiếu vocal nếu được bật");
     let whisper_cues = if !opts.whisper_enabled {
         tracing::info!(
             "Whisper ASR disabled by [asr].whisper_enabled; keeping OCR timestamps authoritative"
         );
+        report_pipeline_progress_with_unit(opts, "Whisper ASR", 1, 1, "đoạn", "Đã tắt");
         Vec::new()
     } else if whisper_cache.exists() && !opts.force_asr {
         let txt = std::fs::read_to_string(&whisper_cache)?;
-        serde_json::from_str(&txt)?
+        let cues: Vec<RawSubtitleCue> = serde_json::from_str(&txt)?;
+        report_pipeline_progress_with_unit(
+            opts,
+            "Whisper ASR",
+            1,
+            1,
+            "đoạn",
+            format!("Dùng cache, {} span", cues.len()),
+        );
+        cues
     } else {
+        let mut reported_progress = false;
         let mut cues = orchestrator.run_phase1(models_dir, |_| {
             tracing::info!(
                 "Running native Whisper ASR ({}) on denoised vocal '{}'",
                 whisper_model.display(),
                 wav_path.display()
             );
-            transcribe_wav_with_whisper(&wav_path, &whisper_model, "zh")
+            transcribe_wav_with_whisper_with_progress(
+                &wav_path,
+                &whisper_model,
+                "zh",
+                |current, total| {
+                    reported_progress = true;
+                    report_pipeline_progress_with_unit(
+                        opts,
+                        "Whisper ASR",
+                        current,
+                        total,
+                        "đoạn",
+                        format!("Đoạn {current}/{total}"),
+                    );
+                },
+            )
         })?;
         enrich_cues_with_audio_dsp(&wav_path, &mut cues)?;
         std::fs::write(
@@ -1556,15 +1633,18 @@ async fn process_video_pipeline(
             export_raw_vtt(&cues),
         )?;
         std::fs::write(&whisper_cache, serde_json::to_string_pretty(&cues)?)?;
+        if !reported_progress {
+            report_pipeline_progress_with_unit(
+                opts,
+                "Whisper ASR",
+                1,
+                1,
+                "đoạn",
+                "Không có đoạn thoại cần nhận dạng",
+            );
+        }
         cues
     };
-    report_pipeline_progress(
-        opts,
-        "Whisper ASR",
-        1,
-        1,
-        format!("{} span", whisper_cues.len()),
-    );
 
     report_pipeline_loading(
         opts,
@@ -1581,19 +1661,51 @@ async fn process_video_pipeline(
             opts.ocr_window_padding_ms,
         )?;
         let results = if cache_path.exists() && !opts.force_asr {
-            serde_json::from_slice(&std::fs::read(&cache_path)?)?
+            let results: Vec<SherpaWindowResult> =
+                serde_json::from_slice(&std::fs::read(&cache_path)?)?;
+            report_pipeline_progress_with_unit(
+                opts,
+                "Sherpa theo OCR",
+                1,
+                1,
+                "cửa sổ",
+                format!("Dùng cache, {} cửa sổ OCR", results.len()),
+            );
+            results
         } else {
             tracing::info!(
                 "Running OCR-window Sherpa on {} merged dialogue window(s), padding={}ms",
                 windows.len(),
                 opts.ocr_window_padding_ms
             );
-            let results = transcribe_wav_windows_with_sherpa(
+            let mut reported_progress = false;
+            let results = transcribe_wav_windows_with_sherpa_with_progress(
                 &wav_path,
                 &sherpa_model_dir,
                 opts.sherpa_language.as_deref(),
                 &windows,
+                |current, total| {
+                    reported_progress = true;
+                    report_pipeline_progress_with_unit(
+                        opts,
+                        "Sherpa theo OCR",
+                        current,
+                        total,
+                        "cửa sổ",
+                        format!("Cửa sổ {current}/{total}"),
+                    );
+                },
             )?;
+            if !reported_progress {
+                report_pipeline_progress_with_unit(
+                    opts,
+                    "Sherpa theo OCR",
+                    1,
+                    1,
+                    "cửa sổ",
+                    "Không có cửa sổ OCR cần đối chiếu",
+                );
+            }
             std::fs::write(&cache_path, serde_json::to_vec_pretty(&results)?)?;
             results
         };
@@ -1614,16 +1726,9 @@ async fn process_video_pipeline(
         )?;
         results
     } else {
+        report_pipeline_progress_with_unit(opts, "Sherpa theo OCR", 1, 1, "cửa sổ", "Đã tắt");
         Vec::new()
     };
-    report_pipeline_progress(
-        opts,
-        "Sherpa theo OCR",
-        1,
-        1,
-        format!("{} cửa sổ OCR", sherpa_ocr_windows.len()),
-    );
-
     report_pipeline_loading(
         opts,
         "Sherpa VAD",
@@ -1632,18 +1737,39 @@ async fn process_video_pipeline(
     let sherpa_cues = if opts.sherpa_enabled {
         if sherpa_cache.exists() && !opts.force_asr {
             let txt = std::fs::read_to_string(&sherpa_cache)?;
-            serde_json::from_str(&txt)?
+            let cues: Vec<RawSubtitleCue> = serde_json::from_str(&txt)?;
+            report_pipeline_progress_with_unit(
+                opts,
+                "Sherpa VAD",
+                1,
+                1,
+                "đoạn",
+                format!("Dùng cache, {} span", cues.len()),
+            );
+            cues
         } else {
+            let mut reported_progress = false;
             let cues = orchestrator.run_phase1(&sherpa_model_dir, |_| {
                 tracing::info!(
                     "Running Sherpa SenseVoice ({}) on denoised vocal '{}'",
                     opts.sherpa_language.as_deref().unwrap_or("auto"),
                     wav_path.display()
                 );
-                transcribe_wav_with_sherpa(
+                transcribe_wav_with_sherpa_with_progress(
                     &wav_path,
                     &sherpa_model_dir,
                     opts.sherpa_language.as_deref(),
+                    |current, total| {
+                        reported_progress = true;
+                        report_pipeline_progress_with_unit(
+                            opts,
+                            "Sherpa VAD",
+                            current,
+                            total,
+                            "đoạn",
+                            format!("Đoạn {current}/{total}"),
+                        );
+                    },
                 )
             })?;
             std::fs::write(
@@ -1651,18 +1777,22 @@ async fn process_video_pipeline(
                 export_raw_vtt(&cues),
             )?;
             std::fs::write(&sherpa_cache, serde_json::to_string_pretty(&cues)?)?;
+            if !reported_progress {
+                report_pipeline_progress_with_unit(
+                    opts,
+                    "Sherpa VAD",
+                    1,
+                    1,
+                    "đoạn",
+                    "Không có đoạn thoại cần nhận dạng",
+                );
+            }
             cues
         }
     } else {
+        report_pipeline_progress_with_unit(opts, "Sherpa VAD", 1, 1, "đoạn", "Đã tắt");
         Vec::new()
     };
-    report_pipeline_progress(
-        opts,
-        "Sherpa VAD",
-        1,
-        1,
-        format!("{} span", sherpa_cues.len()),
-    );
 
     let asr_evidence_cues: Vec<RawSubtitleCue> = whisper_cues
         .iter()
@@ -1685,6 +1815,16 @@ async fn process_video_pipeline(
         &caption_report_path,
         opts.caption_filter,
         opts.force_vlm,
+        |current, total| {
+            report_pipeline_progress_with_unit(
+                opts,
+                "Lọc caption",
+                current,
+                total,
+                "ứng viên",
+                format!("Ứng viên {current}/{total}"),
+            );
+        },
     )
     .await?;
     let mut filtered_ocr_cues = filtered_ocr_cues;
@@ -1702,14 +1842,6 @@ async fn process_video_pipeline(
         filter_report.candidates.len(),
         filter_report.removed_cue_ids.len()
     );
-    report_pipeline_progress(
-        opts,
-        "Lọc caption",
-        1,
-        1,
-        format!("{} ứng viên đã xem", filter_report.candidates.len()),
-    );
-
     let raw_cues = merge_ocr_and_asr_cues(filtered_ocr_cues, whisper_cues);
     std::fs::write(&merged_cache, serde_json::to_string_pretty(&raw_cues)?)?;
     tracing::info!("Loaded {} merged OCR+ASR cues", raw_cues.len());
@@ -1727,11 +1859,12 @@ async fn process_video_pipeline(
     orchestrator.run_phase2(&vlm_model_name, |_| Ok(()))?;
 
     let total_scenes = scenes.len().max(1);
-    report_pipeline_progress(
+    report_pipeline_progress_with_unit(
         opts,
         "Dịch cảnh",
         0,
         total_scenes,
+        "cảnh",
         format!("{} cảnh cần xử lý", scenes.len()),
     );
     for (scene_index, scene) in scenes.iter().enumerate() {
@@ -1755,11 +1888,12 @@ async fn process_video_pipeline(
                 cached.len()
             );
             all_final.extend(cached);
-            report_pipeline_progress(
+            report_pipeline_progress_with_unit(
                 opts,
                 "Dịch cảnh",
                 scene_index + 1,
                 total_scenes,
+                "cảnh",
                 format!("Đã dùng cache cảnh {}", scene.scene_index),
             );
             continue;
@@ -1777,16 +1911,24 @@ async fn process_video_pipeline(
         std::fs::write(&ckpt_path, serde_json::to_string_pretty(&translated)?)?;
         std::fs::write(&signature_path, scene_signature)?;
         all_final.extend(translated);
-        report_pipeline_progress(
+        report_pipeline_progress_with_unit(
             opts,
             "Dịch cảnh",
             scene_index + 1,
             total_scenes,
+            "cảnh",
             format!("Hoàn tất cảnh {}", scene.scene_index),
         );
     }
     if scenes.is_empty() {
-        report_pipeline_progress(opts, "Dịch cảnh", 1, 1, "Không có cảnh cần dịch");
+        report_pipeline_progress_with_unit(
+            opts,
+            "Dịch cảnh",
+            1,
+            1,
+            "cảnh",
+            "Không có cảnh cần dịch",
+        );
     }
 
     let tmp_vi_vtt = tmp_dir.join(format!("{}.vi.vtt", stem));
@@ -1823,8 +1965,29 @@ async fn process_video_pipeline(
             final_cues = core_tts::dubbing::shift_vi_cues(&final_cues, &freezes);
             final_zh_cues = core_tts::dubbing::shift_zh_cues(&final_zh_cues, &freezes);
             align_aac_opt = Some(align_aac);
+            report_pipeline_progress_with_unit(
+                opts,
+                "TTS",
+                1,
+                1,
+                "cue",
+                "Dùng audio lồng tiếng đã cache",
+            );
         } else {
-            let dub_out = synthesize_aligned_dub(
+            if !final_cues
+                .iter()
+                .any(|cue| cue.vtt_settings.as_deref() != Some("line:20%"))
+            {
+                report_pipeline_progress_with_unit(
+                    opts,
+                    "TTS",
+                    1,
+                    1,
+                    "cue",
+                    "Không có cue thoại cần tổng hợp",
+                );
+            }
+            let dub_out = synthesize_aligned_dub_with_progress(
                 &final_cues,
                 &final_zh_cues,
                 &tts_model_dir,
@@ -1832,6 +1995,26 @@ async fn process_video_pipeline(
                 &opts.tts_voice,
                 opts.tts_threads,
                 duration_ms,
+                |current, total| {
+                    report_pipeline_progress_with_unit(
+                        opts,
+                        "TTS",
+                        current,
+                        total,
+                        "cue",
+                        format!("Cue {current}/{total}"),
+                    );
+                },
+                |current, total| {
+                    report_pipeline_progress_with_unit(
+                        opts,
+                        "TTS AAC",
+                        current,
+                        total,
+                        "chunk",
+                        format!("Chunk {current}/{total}"),
+                    );
+                },
             )?;
             std::fs::write(
                 &freezes_cache,
@@ -1846,7 +2029,6 @@ async fn process_video_pipeline(
             final_zh_cues = dub_out.shifted_zh_cues;
             align_aac_opt = Some(dub_out.align_aac_path);
         }
-        report_pipeline_progress(opts, "TTS", 1, 1, "Hoàn tất audio lồng tiếng");
     }
 
     std::fs::write(&tmp_vi_vtt, export_vi_vtt(&final_cues, 42))?;
@@ -1927,6 +2109,7 @@ fn build_dub_track(
         && mix_cache_matches(&audio_dir.join("mix_stats.json"), &opts.mix)
     {
         tracing::info!("[MIX] Dùng lại mix 3 luồng: {}", cached.display());
+        report_pipeline_progress_with_unit(opts, "Mix", 1, 1, "frame", "Dùng mix đã cache");
         return Ok(Some(cached));
     }
 
@@ -1938,7 +2121,7 @@ fn build_dub_track(
         opts.mix.ducking,
         opts.mix.duck_volume
     );
-    let out = build_dub_mix_with_progress(
+    let out = build_dub_mix_with_stage_progress(
         video_path,
         tmp_dir,
         Some(aac),
@@ -1948,15 +2131,22 @@ fn build_dub_track(
         &opts.mix,
         false,
         duration_ms,
-        |current, total| {
-            report_pipeline_progress_with_unit(
-                opts,
-                "Tách vocal MDX",
-                current,
-                total,
-                "chunk",
-                format!("Chunk {current}/{total}"),
-            );
+        |stage, current, total| {
+            let (stage_name, unit, detail) = match stage {
+                "MDX" => (
+                    "Tách vocal MDX",
+                    "chunk",
+                    format!("Chunk {current}/{total}"),
+                ),
+                "Mix" => ("Trộn audio", "frame", format!("Frame {current}/{total}")),
+                "Mix AAC" => (
+                    "Mã hóa mix AAC",
+                    "chunk",
+                    format!("Chunk {current}/{total}"),
+                ),
+                _ => return,
+            };
+            report_pipeline_progress_with_unit(opts, stage_name, current, total, unit, detail);
         },
     )?;
     Ok(Some(out.mix_aac))

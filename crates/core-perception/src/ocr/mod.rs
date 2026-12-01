@@ -46,6 +46,20 @@ pub fn extract_ocr_separated(
     roi_cfg: &OcrRoiConfig,
     duration_ms: Option<u64>,
 ) -> Result<OcrExtractionOutput> {
+    extract_ocr_separated_with_progress(video_path, ocr_model_dir, roi_cfg, duration_ms, |_, _| {})
+}
+
+/// Extract OCR tracks and report processed frames against the duration-based frame estimate.
+pub fn extract_ocr_separated_with_progress<F>(
+    video_path: &Path,
+    ocr_model_dir: &Path,
+    roi_cfg: &OcrRoiConfig,
+    duration_ms: Option<u64>,
+    mut on_progress: F,
+) -> Result<OcrExtractionOutput>
+where
+    F: FnMut(usize, usize),
+{
     let det_path = ocr_model_dir.join("det.onnx");
     let rec_path = ocr_model_dir.join("rec.onnx");
     let keys_path = ocr_model_dir.join("keys.txt");
@@ -56,6 +70,20 @@ pub fn extract_ocr_separated(
         );
     }
 
+    let base_fps = roi_cfg.subtitle_fps.max(1);
+    let cap_stride = (base_fps / roi_cfg.caption_fps.max(1)).max(1) as u64;
+    let step_ms = (1000 / base_fps) as u64;
+    let vf = format!("fps={},scale=640:360:flags=bilinear", base_fps);
+    let total_frames_est = duration_ms
+        .and_then(|d| usize::try_from(d.saturating_mul(base_fps as u64) / 1000).ok())
+        .unwrap_or(0);
+    let mut next_pct_log = 25u64;
+    let mut next_progress_pct = 1u64;
+    let mut frame_idx = 0u64;
+    if total_frames_est > 0 {
+        on_progress(0, total_frames_est);
+    }
+
     let engine = OcrEngineBuilder::new()
         .det_model_path(det_path.to_string_lossy().as_ref())
         .rec_model_path(rec_path.to_string_lossy().as_ref())
@@ -63,11 +91,6 @@ pub fn extract_ocr_separated(
         .det_limit_side_len(640)
         .build()
         .context("Failed to initialize pure-onnx-ocr OcrEngine")?;
-
-    let base_fps = roi_cfg.subtitle_fps.max(1);
-    let cap_stride = (base_fps / roi_cfg.caption_fps.max(1)).max(1) as u64;
-    let step_ms = (1000 / base_fps) as u64;
-    let vf = format!("fps={},scale=640:360:flags=bilinear", base_fps);
 
     let mut child = Command::new("ffmpeg")
         .args(["-v", "error", "-i"])
@@ -87,34 +110,41 @@ pub fn extract_ocr_separated(
     let mut sub_tracker = SubtitleTracker::new(roi_cfg.subtitle_roi, base_fps);
     let mut cap_tracker = CaptionTracker::new(roi_cfg.caption_roi, roi_cfg.caption_fps);
 
-    let total_frames_est = duration_ms
-        .map(|d| (d * base_fps as u64) / 1000)
-        .unwrap_or(0);
-    let mut next_pct_log = 25u64;
-    let mut frame_idx = 0u64;
-
     while stdout.read_exact(&mut frame_buf).is_ok() {
         let ts_ms = frame_idx * step_ms;
         sub_tracker.process_frame(&engine, &frame_buf, ts_ms)?;
         if frame_idx.is_multiple_of(cap_stride) {
             cap_tracker.process_frame(&engine, &frame_buf, ts_ms)?;
         }
-        if let Some(pct) = ((frame_idx + 1) * 100).checked_div(total_frames_est)
-            && pct >= next_pct_log
+        if total_frames_est > 0
+            && let Some(pct) = ((frame_idx + 1) * 100).checked_div(total_frames_est as u64)
         {
-            tracing::info!(
-                "[OCR] Progress: {}% ({}/{} frames)",
-                pct.min(100),
-                frame_idx + 1,
-                total_frames_est
-            );
-            next_pct_log += 25;
+            if pct >= next_progress_pct {
+                let current = usize::try_from(frame_idx + 1)
+                    .unwrap_or(usize::MAX)
+                    .min(total_frames_est);
+                on_progress(current, total_frames_est);
+                next_progress_pct = pct.saturating_add(1);
+            }
+            if pct >= next_pct_log {
+                tracing::info!(
+                    "[OCR] Progress: {}% ({}/{} frames)",
+                    pct.min(100),
+                    frame_idx + 1,
+                    total_frames_est
+                );
+                next_pct_log += 25;
+            }
         }
         frame_idx += 1;
     }
 
     let _ = child.wait();
     tracing::info!("[OCR] Completed {} frames at {} fps", frame_idx, base_fps);
+    if frame_idx > 0 {
+        let completed_frames = usize::try_from(frame_idx).unwrap_or(usize::MAX);
+        on_progress(completed_frames, completed_frames);
+    }
 
     Ok(OcrExtractionOutput {
         subtitle_cues: sub_tracker.finalize(duration_ms),

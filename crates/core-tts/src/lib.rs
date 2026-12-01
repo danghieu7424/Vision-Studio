@@ -14,5 +14,5 @@ pub fn log_event(events: &Option<core::events::EventCallback>, msg: impl AsRef<s
 
 pub use dubbing::{
     DubbingOutput, MAX_TTS_SPEED, TTS_ALIGNMENT_POLICY_VERSION, VideoFreezeSegment,
-    synthesize_aligned_dub,
+    synthesize_aligned_dub, synthesize_aligned_dub_with_progress,
 };

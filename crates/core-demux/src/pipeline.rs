@@ -6,8 +6,8 @@
 use crate::demux::demux_video;
 use crate::mdx::separate_stems_with_progress;
 use crate::mix::{
-    MixConfig, MixStats, decode_to_stereo, encode_aac_pipe, ensure_44k_stereo_wav, read_wav_stereo,
-    render_mix, write_wav_f32,
+    MixConfig, MixStats, decode_to_stereo, encode_aac_pipe_with_progress, ensure_44k_stereo_wav,
+    read_wav_stereo, render_mix_with_progress, write_wav_f32,
 };
 use anyhow::{Context, Result, bail};
 use core_tts::VideoFreezeSegment;
@@ -156,6 +156,41 @@ pub fn build_dub_mix_with_progress<F>(
 where
     F: FnMut(usize, usize),
 {
+    build_dub_mix_with_stage_progress(
+        video,
+        tmp_dir,
+        align_aac,
+        freezes,
+        model,
+        threads,
+        config,
+        force_stems,
+        original_video_duration_ms,
+        |stage, current, total| {
+            if stage == "MDX" {
+                on_progress(current, total);
+            }
+        },
+    )
+}
+
+/// Build the dub mix and distinguish MDX, frame-mix, and AAC-encode progress.
+#[allow(clippy::too_many_arguments)]
+pub fn build_dub_mix_with_stage_progress<F>(
+    video: &Path,
+    tmp_dir: &Path,
+    align_aac: Option<&Path>,
+    freezes: &[VideoFreezeSegment],
+    model: Option<&Path>,
+    threads: usize,
+    config: &MixConfig,
+    force_stems: bool,
+    original_video_duration_ms: u64,
+    mut on_progress: F,
+) -> Result<DubMixOutput>
+where
+    F: FnMut(&'static str, usize, usize),
+{
     let audio_dir = tmp_dir.join("Audio");
     std::fs::create_dir_all(&audio_dir)?;
     // 1-3. Split, normalize, and cache the original vocal/background stems.
@@ -165,7 +200,7 @@ where
         model,
         threads,
         force_stems,
-        &mut on_progress,
+        |current, total| on_progress("MDX", current, total),
     )?;
     let vocals = read_wav_stereo(&vocals_path)?;
     let background = read_wav_stereo(&background_path)?;
@@ -183,7 +218,14 @@ where
     };
 
     // 5. Mix 3 streams, soft-limit, then write WAV + AAC for muxing.
-    let (mix, stats) = render_mix(dub.as_ref(), &vocals, &background, freezes, config)?;
+    let (mix, stats) = render_mix_with_progress(
+        dub.as_ref(),
+        &vocals,
+        &background,
+        freezes,
+        config,
+        |current, total| on_progress("Mix", current, total),
+    )?;
     let mix_wav = audio_dir.join("mix.wav");
     write_wav_f32(&mix_wav, &mix)?;
     std::fs::write(
@@ -201,7 +243,13 @@ where
     let target_duration_sec = target_duration_ms as f64 / 1000.0;
 
     let mix_aac = audio_dir.join("mix.aac");
-    encode_aac_pipe(&mix, &mix_aac, 192, Some(target_duration_sec))?;
+    encode_aac_pipe_with_progress(
+        &mix,
+        &mix_aac,
+        192,
+        Some(target_duration_sec),
+        |current, total| on_progress("Mix AAC", current, total),
+    )?;
 
     tracing::info!(
         "[Mix] {:.1}s | peak {:.3} → {:.3} | clip trước limiter: {} mẫu | ducking {} ({:.0}%) → {}",

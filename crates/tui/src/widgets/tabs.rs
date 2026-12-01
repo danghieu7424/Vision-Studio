@@ -13,6 +13,42 @@ use ratatui::{
     widgets::Paragraph,
 };
 
+fn truncate_spans_with_ellipsis(spans: &[Span<'_>], max_width: usize) -> Vec<Span<'static>> {
+    let total_width = spans
+        .iter()
+        .map(|span| span.content.chars().count())
+        .sum::<usize>();
+    if total_width <= max_width {
+        return spans
+            .iter()
+            .map(|span| Span::styled(span.content.to_string(), span.style))
+            .collect();
+    }
+
+    let ellipsis_width = max_width.min(3);
+    let content_width = max_width.saturating_sub(ellipsis_width);
+    let mut result = Vec::new();
+    let mut used_width = 0;
+
+    for span in spans {
+        let remaining = content_width.saturating_sub(used_width);
+        if remaining == 0 {
+            break;
+        }
+        let text: String = span.content.chars().take(remaining).collect();
+        used_width += text.chars().count();
+        if !text.is_empty() {
+            result.push(Span::styled(text, span.style));
+        }
+    }
+
+    if ellipsis_width > 0 {
+        let ellipsis: String = "...".chars().take(ellipsis_width).collect();
+        result.push(Span::styled(ellipsis, Style::default().fg(Theme::MUTED)));
+    }
+    result
+}
+
 /****
  * Struct: TabsWidget
  * Chức năng: Điều hướng theo thẻ (Tabs Component) theo chuẩn DESIGN.md mục 5.
@@ -314,22 +350,10 @@ impl TabsWidget {
 
             let mut cur_w = 0;
             if let Some(cl) = content_line {
-                for s in &cl.spans {
-                    if cur_w >= max_inner_w {
-                        break;
-                    }
+                for s in truncate_spans_with_ellipsis(&cl.spans, max_inner_w) {
                     let s_len = s.content.chars().count();
-                    if cur_w + s_len <= max_inner_w {
-                        line_spans.push(s.clone());
-                        cur_w += s_len;
-                    } else {
-                        // Tự động cắt tỉa (Truncate) an toàn nếu span vượt quá bề ngang panel
-                        let take_chars = max_inner_w.saturating_sub(cur_w);
-                        let truncated: String = s.content.chars().take(take_chars).collect();
-                        line_spans.push(Span::styled(truncated, s.style));
-                        cur_w = max_inner_w;
-                        break;
-                    }
+                    line_spans.push(s);
+                    cur_w += s_len;
                 }
             }
 
@@ -579,6 +603,15 @@ mod tests {
         let width = 80;
         let max_inner_w = width - 3;
         assert_eq!(max_inner_w, 77);
+    }
+
+    #[test]
+    fn test_tabs_container_adds_ellipsis_to_truncated_lines() {
+        let spans = vec![Span::raw("hello "), Span::raw("world too long")];
+        let truncated = truncate_spans_with_ellipsis(&spans, 10);
+        let text: String = truncated.iter().map(|span| span.content.as_ref()).collect();
+
+        assert_eq!(text, "hello w...");
     }
 
     #[test]
