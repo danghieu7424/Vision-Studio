@@ -25,7 +25,8 @@ use core_perception::{
     ocr::{
         NormalizedRoi, OcrRoiConfig,
         caption_filter::{RecurrenceSettings, find_recurrent_text_candidates},
-        export_raw_vtt, extract_ocr_separated_with_progress, merge_ocr_and_asr_cues,
+        export_raw_vtt, export_raw_vtt_with_speakers, extract_ocr_separated_with_progress,
+        merge_ocr_and_asr_cues,
     },
     sherpa::{
         SherpaWindowResult, build_sherpa_ocr_windows,
@@ -729,7 +730,7 @@ pub(crate) async fn run_cli_mode(
     }
 
     let genre = load_genre_profile(&genre_id)?;
-    let graph = DirectedRelationshipGraph::new();
+    let graph = DirectedRelationshipGraph::from_genre_profile(&genre)?;
     let total_videos = videos.len();
     for (index, video) in videos.into_iter().enumerate() {
         report_pipeline_progress(
@@ -769,6 +770,104 @@ fn load_genre_profile(genre_id: &str) -> anyhow::Result<GenreProfile> {
         return GenreProfile::from_toml_str(text);
     }
     anyhow::bail!("Genre cartridge '{}' not found", genre_id)
+}
+
+fn source_language_speaker_names(
+    cues: &[FinalSubtitleCue],
+    genre: &GenreProfile,
+) -> HashMap<usize, String> {
+    cues.iter()
+        .filter(|cue| cue.vtt_settings.as_deref() != Some("line:20%"))
+        .filter(|cue| {
+            !matches!(
+                cue.speaker_id.trim().to_ascii_lowercase().as_str(),
+                "" | "unknown" | "s_unknown"
+            )
+        })
+        .map(|cue| {
+            let mut source_names = genre
+                .glossary
+                .iter()
+                .filter_map(|(source, translated)| {
+                    translated
+                        .trim()
+                        .eq_ignore_ascii_case(cue.speaker_id.trim())
+                        .then_some(source.as_str())
+                })
+                .collect::<Vec<_>>();
+            source_names.sort_by_key(|name| (name.chars().count(), name.to_string()));
+            let source_name = source_names
+                .first()
+                .copied()
+                .unwrap_or(cue.speaker_id.trim());
+            (cue.id, source_name.to_string())
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod speaker_label_tests {
+    use super::*;
+
+    #[test]
+    fn source_language_labels_use_glossary_names_and_skip_unknown_or_caption_cues() {
+        let genre = GenreProfile::from_toml_str(
+            r#"
+[meta]
+genre_id = "test"
+display_name = "Test"
+style_guide = "Modern dialogue"
+
+[glossary]
+"郑屿" = "Trịnh Vũ"
+"许安然" = "Hứa An Nhiên"
+"#,
+        )
+        .unwrap();
+        let cues = vec![
+            FinalSubtitleCue {
+                id: 1,
+                start_ms: 1000,
+                end_ms: 2000,
+                speaker_id: "Trịnh Vũ".into(),
+                listener_id: "Hứa An Nhiên".into(),
+                origin_text: "你好".into(),
+                vi_text: "Chào em.".into(),
+                vtt_settings: Some("line:90%".into()),
+                cps: 5.0,
+                speech_mode: Some("directdialogue".into()),
+            },
+            FinalSubtitleCue {
+                id: 2,
+                start_ms: 2100,
+                end_ms: 3000,
+                speaker_id: "UNKNOWN".into(),
+                listener_id: "UNKNOWN".into(),
+                origin_text: "不知道".into(),
+                vi_text: "Không biết.".into(),
+                vtt_settings: Some("line:90%".into()),
+                cps: 5.0,
+                speech_mode: Some("directdialogue".into()),
+            },
+            FinalSubtitleCue {
+                id: 3,
+                start_ms: 3100,
+                end_ms: 4000,
+                speaker_id: "Hứa An Nhiên".into(),
+                listener_id: "UNKNOWN".into(),
+                origin_text: "〈许安然女主〉".into(),
+                vi_text: "〈Hứa An Nhiên – Nữ chính〉".into(),
+                vtt_settings: Some("line:20%".into()),
+                cps: 5.0,
+                speech_mode: Some("narratorsystem".into()),
+            },
+        ];
+
+        assert_eq!(
+            source_language_speaker_names(&cues, &genre),
+            HashMap::from([(1, "郑屿".to_string())])
+        );
+    }
 }
 
 fn build_vlm_backend(
@@ -1870,7 +1969,13 @@ async fn process_video_pipeline(
     for (scene_index, scene) in scenes.iter().enumerate() {
         let ckpt_path = vlm_dir.join(format!("scene_{:03}.json", scene.scene_index));
         let signature_path = vlm_dir.join(format!("scene_{:03}.signature", scene.scene_index));
-        let signature_bytes = serde_json::to_vec(&(&scene.cues, backend.name(), &vlm_model_name))?;
+        let prompt_signature = core_vlm::build_scene_prompt(scene, genre, graph, None);
+        let signature_bytes = serde_json::to_vec(&(
+            &scene.cues,
+            backend.name(),
+            &vlm_model_name,
+            prompt_signature,
+        ))?;
         let mut signature_hasher = DefaultHasher::new();
         signature_bytes.hash(&mut signature_hasher);
         let scene_signature = signature_hasher.finish().to_string();
@@ -2032,7 +2137,11 @@ async fn process_video_pipeline(
     }
 
     std::fs::write(&tmp_vi_vtt, export_vi_vtt(&final_cues, 42))?;
-    std::fs::write(&tmp_zh_vtt, export_raw_vtt(&final_zh_cues))?;
+    let zh_speaker_names = source_language_speaker_names(&final_cues, genre);
+    std::fs::write(
+        &tmp_zh_vtt,
+        export_raw_vtt_with_speakers(&final_zh_cues, &zh_speaker_names),
+    )?;
 
     if opts.mux_enabled {
         report_pipeline_loading(opts, "Mux", "Đóng gói MKV");
@@ -2341,7 +2450,25 @@ async fn start_translation_job(
         }
     };
 
-    let graph = state.graph.lock().unwrap().clone();
+    let mut graph = match DirectedRelationshipGraph::from_genre_profile(&genre) {
+        Ok(graph) => graph,
+        Err(err) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(TranslateJobResponse {
+                    status: "error",
+                    message: err.to_string(),
+                    cues_count: 0,
+                    vtt_path: None,
+                    srt_path: None,
+                }),
+            );
+        }
+    };
+    let configured_edges = state.graph.lock().unwrap().edges();
+    for edge in configured_edges {
+        graph.set_directed_edge(edge);
+    }
     let out_dir = PathBuf::from(payload.output_dir.as_deref().unwrap_or("output"));
     let opts = PipelineOptions {
         model: payload.ollama_model.clone(),

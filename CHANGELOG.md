@@ -6,6 +6,7 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 > Thay đổi của v0.7.4
 
 ### Added
+- Gắn voice tag vào cue thoại trong VTT tiếng Trung dựa trên speaker ID đã căn chỉnh từ bản dịch, giữ caption và speaker chưa xác định không gắn nhãn.
 - Thêm preset `urban_teacher_romance` cho 《女教师青梅赖上我》 với quy tắc xưng hô, vai trò giảng viên, bạn thanh mai và thuật ngữ/tên riêng theo phụ đề mẫu.
 - Thêm lượt Sherpa opt-in theo các cửa sổ thời gian cue thoại OCR, gộp cửa sổ chồng lấn, giữ timestamp vocal tuyệt đối và ghi evidence riêng vào báo cáo cross-check.
 - Thêm CLI chẩn đoán OCR–Sherpa dùng cache sẵn có, chạy OCR-window Sherpa riêng theo time range và xuất JSON cùng VTT đề xuất phục hồi để duyệt; không tự ghép vào phụ đề.
@@ -14,6 +15,7 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 - Cập nhật kế hoạch đối chiếu subtitle OCR–Sherpa hai lượt với trạng thái triển khai opt-in, giới hạn hiện tại và các bước benchmark còn lại.
 
 ### Fixed
+- Nạp các cặp xưng hô tường minh từ genre profile vào graph cho prompt và QA, bắt cặp đại từ đảo chiều khi có quy tắc hai hướng; cache dịch cảnh nay thay đổi theo prompt/preset để không tái dùng kết quả cũ khi đổi quy tắc.
 - Tạo thư mục cha cho mux stamp kể cả khi không cần stretch video, tránh báo pipeline thất bại sau khi MKV đã được mux.
 - Chuyển thanh tiến trình sang cập nhật chunk MDX-Net thực tế; chỉ dùng spinner cho công đoạn chưa có tổng số bước xác định.
 - Tô màu timestamp và mức độ log theo severity để gần với giao diện mẫu TUI hơn.

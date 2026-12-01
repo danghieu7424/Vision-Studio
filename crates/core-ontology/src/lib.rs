@@ -24,10 +24,19 @@ pub struct ArchetypeRule {
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct DirectedRelationshipPreset {
+    pub from_id: String,
+    pub to_id: String,
+    pub archetype_key: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct GenreProfile {
     pub meta: GenreMeta,
     #[serde(default)]
     pub default_archetypes: HashMap<String, ArchetypeRule>,
+    #[serde(default)]
+    pub directed_relationships: Vec<DirectedRelationshipPreset>,
     #[serde(default)]
     pub glossary: HashMap<String, String>,
     #[serde(default)]
@@ -77,6 +86,27 @@ pub struct DirectedRelationshipGraph {
 impl DirectedRelationshipGraph {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn from_genre_profile(profile: &GenreProfile) -> Result<Self> {
+        let mut graph = Self::new();
+        for relationship in &profile.directed_relationships {
+            if !graph.apply_archetype(
+                &relationship.from_id,
+                &relationship.to_id,
+                &relationship.archetype_key,
+                profile,
+            ) {
+                anyhow::bail!(
+                    "Genre '{}' references missing archetype '{}' for {} -> {}",
+                    profile.meta.genre_id,
+                    relationship.archetype_key,
+                    relationship.from_id,
+                    relationship.to_id
+                );
+            }
+        }
+        Ok(graph)
     }
 
     /// Insert or update a character node.
@@ -251,6 +281,78 @@ impl ScenePresenceStack {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn genre_profile_builds_only_explicit_directed_relationships() {
+        let profile = GenreProfile::from_toml_str(
+            r#"
+[meta]
+genre_id = "test"
+display_name = "Test"
+style_guide = "Modern dialogue"
+
+[default_archetypes]
+"A -> B" = { self = ["anh"], target = ["em"], forbidden = ["ta"] }
+"B -> A" = { self = ["em"], target = ["anh"], forbidden = ["ngươi"] }
+
+[[directed_relationships]]
+from_id = "A"
+to_id = "B"
+archetype_key = "A -> B"
+"#,
+        )
+        .unwrap();
+
+        let graph = DirectedRelationshipGraph::from_genre_profile(&profile).unwrap();
+        assert_eq!(
+            graph.get_directed_rule("A", "B").unwrap().self_pronouns,
+            vec!["anh"]
+        );
+        assert!(graph.get_directed_rule("B", "A").is_none());
+    }
+
+    #[test]
+    fn genre_profile_rejects_relationships_with_missing_archetypes() {
+        let profile = GenreProfile::from_toml_str(
+            r#"
+[meta]
+genre_id = "test"
+display_name = "Test"
+style_guide = "Modern dialogue"
+
+[[directed_relationships]]
+from_id = "A"
+to_id = "B"
+archetype_key = "missing"
+"#,
+        )
+        .unwrap();
+
+        assert!(DirectedRelationshipGraph::from_genre_profile(&profile).is_err());
+    }
+
+    #[test]
+    fn urban_teacher_preset_loads_bidirectional_character_rules() {
+        let profile =
+            GenreProfile::from_toml_str(include_str!("../../../genres/urban_teacher_romance.toml"))
+                .unwrap();
+        let graph = DirectedRelationshipGraph::from_genre_profile(&profile).unwrap();
+
+        assert_eq!(
+            graph
+                .get_directed_rule("Trịnh Vũ", "Hứa An Nhiên")
+                .unwrap()
+                .self_pronouns,
+            vec!["tôi", "anh"]
+        );
+        assert_eq!(
+            graph
+                .get_directed_rule("Hứa An Nhiên", "Trịnh Vũ")
+                .unwrap()
+                .self_pronouns,
+            vec!["tôi", "em"]
+        );
+    }
 
     #[test]
     fn test_directed_edge_never_swaps_roles() {

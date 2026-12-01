@@ -13,6 +13,7 @@ use core_qa::format_vtt_timestamp;
 use core_types::{RawSubtitleCue, SpeechMode};
 use pure_onnx_ocr::OcrEngineBuilder;
 use shared::{FRAME_H, FRAME_W, contains_cjk};
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::Read;
 use std::path::Path;
@@ -163,6 +164,14 @@ pub fn extract_ocr_cues_with_roi(
 
 /// Export raw `RawSubtitleCue`s to WebVTT (used for intermediate `.zh.vtt` inspection).
 pub fn export_raw_vtt(cues: &[RawSubtitleCue]) -> String {
+    export_raw_vtt_with_speakers(cues, &HashMap::new())
+}
+
+/// Export raw OCR cues with optional voice annotations from aligned translation cues.
+pub fn export_raw_vtt_with_speakers(
+    cues: &[RawSubtitleCue],
+    speaker_names: &HashMap<usize, String>,
+) -> String {
     let mut out = String::from("WEBVTT\n\n");
     for cue in cues {
         let s = format_vtt_timestamp(cue.start_ms);
@@ -175,9 +184,25 @@ pub fn export_raw_vtt(cues: &[RawSubtitleCue]) -> String {
                 let _ = writeln!(out, "{}\n{} --> {}", cue.id, s, e);
             }
         }
-        let _ = writeln!(out, "{}\n", cue.raw_text);
+        let text = if cue.vtt_settings.as_deref() != Some("line:20%")
+            && let Some(speaker) = speaker_names.get(&cue.id)
+            && !speaker.trim().is_empty()
+            && !is_unknown_speaker(speaker)
+        {
+            format!("<v {}>{}", speaker.trim(), cue.raw_text)
+        } else {
+            cue.raw_text.clone()
+        };
+        let _ = writeln!(out, "{}\n", text);
     }
     out
+}
+
+fn is_unknown_speaker(speaker_id: &str) -> bool {
+    matches!(
+        speaker_id.trim().to_ascii_lowercase().as_str(),
+        "" | "unknown" | "s_unknown"
+    )
 }
 
 /// Merge OCR cues (accurate timestamps + hardcoded Hanzi + `line:20%` captions)
@@ -237,6 +262,64 @@ fn overlap_ms(a_start: u64, a_end: u64, b_start: u64, b_end: u64) -> u64 {
 mod tests {
     use super::*;
     use shared::OcrBox;
+
+    #[test]
+    fn raw_vtt_uses_aligned_voice_tags_but_not_for_captions_or_unknowns() {
+        let cues = vec![
+            RawSubtitleCue {
+                id: 1,
+                start_ms: 1000,
+                end_ms: 2000,
+                raw_text: "你好".into(),
+                asr_evidence: None,
+                vtt_settings: Some("line:90%".into()),
+                active_face_id: None,
+                is_monologue: false,
+                is_crowd_chorus: false,
+                speech_mode: SpeechMode::DirectDialogue,
+                reverb_score: 0.0,
+            },
+            RawSubtitleCue {
+                id: 2,
+                start_ms: 2100,
+                end_ms: 3000,
+                raw_text: "〈角色名〉".into(),
+                asr_evidence: None,
+                vtt_settings: Some("line:20%".into()),
+                active_face_id: None,
+                is_monologue: false,
+                is_crowd_chorus: false,
+                speech_mode: SpeechMode::NarratorSystem,
+                reverb_score: 0.0,
+            },
+            RawSubtitleCue {
+                id: 3,
+                start_ms: 3100,
+                end_ms: 4000,
+                raw_text: "不知道".into(),
+                asr_evidence: None,
+                vtt_settings: Some("line:90%".into()),
+                active_face_id: None,
+                is_monologue: false,
+                is_crowd_chorus: false,
+                speech_mode: SpeechMode::DirectDialogue,
+                reverb_score: 0.0,
+            },
+        ];
+        let speakers = HashMap::from([
+            (1, "郑屿".to_string()),
+            (2, "许安然".to_string()),
+            (3, "UNKNOWN".to_string()),
+        ]);
+
+        let vtt = export_raw_vtt_with_speakers(&cues, &speakers);
+
+        assert!(vtt.contains("<v 郑屿>你好"));
+        assert!(vtt.contains("〈角色名〉"));
+        assert!(!vtt.contains("<v 许安然>"));
+        assert!(vtt.contains("不知道"));
+        assert!(!vtt.contains("<v UNKNOWN>"));
+    }
 
     #[test]
     fn test_merge_ocr_and_asr_preserves_captions_and_enriches_reverb() {

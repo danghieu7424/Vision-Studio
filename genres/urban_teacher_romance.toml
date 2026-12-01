@@ -4,13 +4,23 @@ display_name = "Đô Thị Hiện Đại / Giảng Viên / Thanh Mai / Hài Tìn
 style_guide = "Bối cảnh đô thị hiện đại, tình cảm hài giữa Trịnh Vũ và Hứa An Nhiên, đôi bạn thanh mai trúc mã; Hứa An Nhiên là giảng viên đại học. Dùng lời thoại tự nhiên, hiện đại và điều chỉnh anh-em, tôi-anh theo sắc thái từng cảnh; không mặc định quan hệ thầy-trò giữa hai nhân vật chính chỉ vì cô An Nhiên là giảng viên. Trong lớp học, dịch 老师 theo người nói và giới tính (thầy/cô/giảng viên), 学生 là sinh viên. Dịch 病娇 theo sắc thái trope/hài là bệnh kiều hoặc chiếm hữu, không coi đó là chẩn đoán y khoa. Tránh cách xưng hô cổ trang."
 
 [default_archetypes]
-"郑宇 -> 许安然 (bạn thanh mai, đời thường)" = { self = ["tôi", "anh"], target = ["em", "An Nhiên"], forbidden = ["ta", "ngươi", "thiếp", "nàng"] }
-"许安然 -> 郑宇 (bạn thanh mai, đời thường)" = { self = ["tôi", "em"], target = ["anh", "Trịnh Vũ"], forbidden = ["ta", "ngươi", "thiếp", "nàng"] }
+"郑屿 -> 许安然 (bạn thanh mai, đời thường)" = { self = ["tôi", "anh"], target = ["em", "An Nhiên"], forbidden = ["ta", "ngươi", "thiếp", "nàng"] }
+"许安然 -> 郑屿 (bạn thanh mai, đời thường)" = { self = ["tôi", "em"], target = ["anh", "Trịnh Vũ"], forbidden = ["ta", "ngươi", "thiếp", "nàng"] }
 "Giảng viên -> Sinh viên" = { self = ["cô", "tôi"], target = ["em", "các em"], forbidden = ["thiếp", "bệ hạ", "nàng"] }
 "Sinh viên -> Giảng viên" = { self = ["em", "tôi"], target = ["cô", "cô Hứa"], forbidden = ["chú", "bệ hạ", "ngươi"] }
 
+[[directed_relationships]]
+from_id = "Trịnh Vũ"
+to_id = "Hứa An Nhiên"
+archetype_key = "郑屿 -> 许安然 (bạn thanh mai, đời thường)"
+
+[[directed_relationships]]
+from_id = "Hứa An Nhiên"
+to_id = "Trịnh Vũ"
+archetype_key = "许安然 -> 郑屿 (bạn thanh mai, đời thường)"
+
 [glossary]
-"郑宇" = "Trịnh Vũ"
+"郑屿" = "Trịnh Vũ"
 "许安然" = "Hứa An Nhiên"
 "许老师" = "Cô Hứa"
 "大学老师" = "Giảng viên đại học"
@@ -20,6 +30,6 @@ style_guide = "Bối cảnh đô thị hiện đại, tình cảm hài giữa Tr
 "病娇" = "Bệnh kiều (sắc thái trope tình cảm/hài)"
 
 [asr_homophone_traps]
-"郑玉" = "Có thể là lỗi đồng âm của 郑宇 (Trịnh Vũ); chỉ chuẩn hóa khi ngữ cảnh xác nhận đang gọi nam chính."
+"郑玉" = "Có thể là lỗi đồng âm của 郑屿 (Trịnh Vũ); chỉ chuẩn hóa khi ngữ cảnh xác nhận đang gọi nam chính."
 "老师" = "Giảng viên/giáo viên trong bối cảnh trường đại học; không tự đổi thành sư phụ hoặc mặc định người đối thoại là học trò của nhân vật chính."
 "青梅" = "Chỉ bạn nữ quen từ nhỏ/thanh mai, không dịch theo nghĩa đen là quả mận xanh."

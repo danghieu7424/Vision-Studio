@@ -537,7 +537,9 @@ pub fn build_scene_prompt(
 
     if !genre.glossary.is_empty() {
         prompt.push_str("TỪ ĐIỂN THUẬT NGỮ:\n");
-        for (k, v) in &genre.glossary {
+        let mut entries: Vec<_> = genre.glossary.iter().collect();
+        entries.sort_by_key(|(key, _)| *key);
+        for (k, v) in entries {
             prompt.push_str(&format!("- {} => {}\n", k, v));
         }
         prompt.push('\n');
@@ -545,13 +547,20 @@ pub fn build_scene_prompt(
 
     if !genre.asr_homophone_traps.is_empty() {
         prompt.push_str("BẪY ĐỒNG ÂM ASR CẦN CHÚ Ý:\n");
-        for (k, v) in &genre.asr_homophone_traps {
+        let mut entries: Vec<_> = genre.asr_homophone_traps.iter().collect();
+        entries.sort_by_key(|(key, _)| *key);
+        for (k, v) in entries {
             prompt.push_str(&format!("- {} => {}\n", k, v));
         }
         prompt.push('\n');
     }
 
-    let edges = graph.edges();
+    let mut edges = graph.edges();
+    edges.sort_by(|left, right| {
+        left.from_id
+            .cmp(&right.from_id)
+            .then_with(|| left.to_id.cmp(&right.to_id))
+    });
     if !edges.is_empty() {
         prompt.push_str("QUY TẮC XƯNG HÔ MỘT CHIỀU (Speaker -> Listener):\n");
         for e in edges {
@@ -949,6 +958,19 @@ style_guide = "Natural Vietnamese"
 "#,
         )
         .expect("valid test genre")
+    }
+
+    #[test]
+    fn scene_prompt_includes_explicit_genre_relationship_rules() {
+        let genre =
+            GenreProfile::from_toml_str(include_str!("../../../genres/urban_teacher_romance.toml"))
+                .unwrap();
+        let graph = DirectedRelationshipGraph::from_genre_profile(&genre).unwrap();
+        let prompt = build_scene_prompt(&test_scene(), &genre, &graph, None);
+
+        assert!(prompt.contains("Trịnh Vũ -> Hứa An Nhiên"));
+        assert!(prompt.contains("tự xưng [\"tôi\", \"anh\"]"));
+        assert!(prompt.contains("gọi đối phương [\"em\", \"An Nhiên\"]"));
     }
 
     #[test]
