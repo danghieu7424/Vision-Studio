@@ -7,9 +7,9 @@
 
 [paths]
 # Thư mục hoặc file video đầu vào (bắt buộc nếu không truyền --input)
-input = "input\\第127集｜《溟渡收尸人》_BV1jp1ezsEWv.mp4"
+input = "input/《女教师青梅赖上我》"
 # Thư mục xuất thành phẩm (.mkv)
-output = "output"
+output = "output/《女教师青梅赖上我》"
 # Thể loại phim tương ứng với file trong thư mục genres/*.toml
 # Hiện đại: học đường, thanh xuân, công sở và tổng tài.
 # genre = "modern_youth"
@@ -19,14 +19,16 @@ output = "output"
 # genre = "xianxia_tutien"
 # Đô thị hiện đại: tình cảm, chênh lệch tuổi và cách xưng hô chú/anh - em.
 # genre = "urban_guardian_romance"
+# Đô thị hiện đại: bạn thanh mai, giảng viên đại học và tình cảm hài.
+genre = "urban_teacher_romance"
 # Đô thị linh dị: ma quỷ, âm hồn, bùa chú và đạo thuật; hợp với 溟渡收尸人.
-genre = "urban_supernatural"
+# genre = "urban_supernatural"
 
 [ocr]
 # Vùng quét phụ đề thoại đáy màn hình: y_min,y_max,x_min,x_max (tỷ lệ 0.0 -> 1.0)
-subtitle_roi = "0.78,1.00,0.00,1.00"
+subtitle_roi = "0.80,1.00,0.00,1.00"
 # Vùng quét caption thẻ tên/địa danh: y_min,y_max,x_min,x_max
-caption_roi = "0.05,0.78,0.00,1.00"
+caption_roi = "0.05,0.80,0.00,1.00"
 subtitle_fps = 10
 caption_fps = 5
 # Suppress recurring watermark/credit candidates only when the VLM classifies them confidently.
@@ -44,7 +46,7 @@ sherpa_enabled = true
 # Để trống để SenseVoice tự nhận diện; có thể đặt "en" nếu audio là tiếng Anh.
 sherpa_language = "zh"
 # Chạy thêm Sherpa trên cửa sổ thoại OCR để đối chiếu cục bộ; mặc định tắt trong giai đoạn thử.
-ocr_window_sherpa_enabled = false
+ocr_window_sherpa_enabled = true
 # Padding ban đầu quanh cue OCR (ms); có thể tinh chỉnh theo kết quả đánh giá.
 ocr_window_padding_ms = 300
 

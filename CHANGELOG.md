@@ -3,6 +3,7 @@
 Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **VisionSub Studio** theo chuẩn [Keep a Changelog 1.1.0](https://keepachangelog.com/vi/1.1.0/).
 
 ## [Unreleased]
+> Thay đổi của v0.7.4
 
 ### Added
 - Thêm preset `urban_teacher_romance` cho 《女教师青梅赖上我》 với quy tắc xưng hô, vai trò giảng viên, bạn thanh mai và thuật ngữ/tên riêng theo phụ đề mẫu.

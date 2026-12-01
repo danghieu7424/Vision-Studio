@@ -1,5 +1,6 @@
 # Kế hoạch đối chiếu subtitle OCR–Sherpa hai lượt
 
+
 > **Trạng thái:** Lượt OCR-window đã được triển khai opt-in; đã chạy chẩn đoán thăm dò trên cache EP127, còn benchmark có transcript tham chiếu và quyết định bật mặc định.
 > **Phạm vi:** Dùng ASR trên vocal để bổ sung chứng cứ cho subtitle OCR, nhất là khi chữ bị watermark che. Không thay lõi OCR.
 
