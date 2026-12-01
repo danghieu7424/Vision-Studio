@@ -9,7 +9,9 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use core_demux::{MIX_RENDER_VERSION, MixConfig, build_dub_mix, ensure_audio_stems};
+use core_demux::{
+    MIX_RENDER_VERSION, MixConfig, build_dub_mix_with_progress, ensure_audio_stems_with_progress,
+};
 use core_ingestion::{
     chunk_cues_into_scenes_with_limit, detect_scene_cuts, extract_audio_16khz_mono,
     extract_keyframe, probe_duration_ms,
@@ -333,7 +335,8 @@ struct PipelineOptions {
 pub(crate) struct PipelineProgress {
     pub(crate) stage: String,
     pub(crate) current: usize,
-    pub(crate) total: usize,
+    pub(crate) total: Option<usize>,
+    pub(crate) unit: String,
     pub(crate) detail: String,
 }
 
@@ -344,11 +347,39 @@ fn report_pipeline_progress(
     total: usize,
     detail: impl Into<String>,
 ) {
+    report_pipeline_progress_with_unit(opts, stage, current, total, "bước", detail);
+}
+
+fn report_pipeline_progress_with_unit(
+    opts: &PipelineOptions,
+    stage: impl Into<String>,
+    current: usize,
+    total: usize,
+    unit: impl Into<String>,
+    detail: impl Into<String>,
+) {
     if let Some(tx) = &opts.progress_tx {
         let _ = tx.send(PipelineProgress {
             stage: stage.into(),
             current,
-            total: total.max(1),
+            total: Some(total.max(1)),
+            unit: unit.into(),
+            detail: detail.into(),
+        });
+    }
+}
+
+fn report_pipeline_loading(
+    opts: &PipelineOptions,
+    stage: impl Into<String>,
+    detail: impl Into<String>,
+) {
+    if let Some(tx) = &opts.progress_tx {
+        let _ = tx.send(PipelineProgress {
+            stage: stage.into(),
+            current: 0,
+            total: None,
+            unit: "bước".to_string(),
             detail: detail.into(),
         });
     }
@@ -1412,13 +1443,7 @@ async fn process_video_pipeline(
     std::fs::create_dir_all(&ocr_dir)?;
     std::fs::create_dir_all(&vlm_dir)?;
 
-    report_pipeline_progress(
-        opts,
-        "Chuẩn bị video",
-        0,
-        1,
-        video_path.display().to_string(),
-    );
+    report_pipeline_loading(opts, "Chuẩn bị video", video_path.display().to_string());
     let duration_ms = probe_duration_ms(video_path)?;
     tracing::info!("Video '{}' duration: {} ms", stem, duration_ms);
 
@@ -1428,8 +1453,23 @@ async fn process_video_pipeline(
     let models_dir = Path::new("models");
     let wav_path = asr_dir.join(format!("{}.vocal-clean.16k.wav", stem));
     if opts.whisper_enabled || opts.sherpa_enabled {
-        let (vocals_path, _) =
-            ensure_audio_stems(video_path, &tmp_dir, None, opts.tts_threads, false)?;
+        let (vocals_path, _) = ensure_audio_stems_with_progress(
+            video_path,
+            &tmp_dir,
+            None,
+            opts.tts_threads,
+            false,
+            |current, total| {
+                report_pipeline_progress_with_unit(
+                    opts,
+                    "Tách vocal MDX",
+                    current,
+                    total,
+                    "chunk",
+                    format!("Chunk {current}/{total}"),
+                );
+            },
+        )?;
         let denoised_vocals_path = asr_dir.join("vocals_clean.wav");
         denoise_vocals(
             &vocals_path,
@@ -1463,7 +1503,7 @@ async fn process_video_pipeline(
     let merged_cache = tmp_dir.join("merged_cues.json");
     let caption_report_path = ocr_dir.join("caption_filter_report.json");
 
-    report_pipeline_progress(opts, "OCR", 0, 1, "Đọc hoặc trích xuất cue OCR");
+    report_pipeline_loading(opts, "OCR", "Đọc hoặc trích xuất cue OCR");
     let ocr_cues = if ocr_cache.exists() && !opts.force_ocr {
         let txt = std::fs::read_to_string(&ocr_cache)?;
         serde_json::from_str(&txt)?
@@ -1492,7 +1532,7 @@ async fn process_video_pipeline(
     };
     report_pipeline_progress(opts, "OCR", 1, 1, format!("{} cue OCR", ocr_cues.len()));
 
-    report_pipeline_progress(opts, "Whisper ASR", 0, 1, "Đối chiếu vocal nếu được bật");
+    report_pipeline_loading(opts, "Whisper ASR", "Đối chiếu vocal nếu được bật");
     let whisper_cues = if !opts.whisper_enabled {
         tracing::info!(
             "Whisper ASR disabled by [asr].whisper_enabled; keeping OCR timestamps authoritative"
@@ -1526,11 +1566,9 @@ async fn process_video_pipeline(
         format!("{} span", whisper_cues.len()),
     );
 
-    report_pipeline_progress(
+    report_pipeline_loading(
         opts,
         "Sherpa theo OCR",
-        0,
-        1,
         "Đối chiếu cục bộ các cue thoại OCR",
     );
     let sherpa_ocr_windows = if opts.ocr_window_sherpa_enabled {
@@ -1586,11 +1624,9 @@ async fn process_video_pipeline(
         format!("{} cửa sổ OCR", sherpa_ocr_windows.len()),
     );
 
-    report_pipeline_progress(
+    report_pipeline_loading(
         opts,
         "Sherpa VAD",
-        0,
-        1,
         "Đối chiếu lượt hai trên các đoạn VAD toàn vocal",
     );
     let sherpa_cues = if opts.sherpa_enabled {
@@ -1640,13 +1676,7 @@ async fn process_video_pipeline(
         serde_json::to_string_pretty(&crosscheck)?,
     )?;
 
-    report_pipeline_progress(
-        opts,
-        "Lọc caption",
-        0,
-        1,
-        "Phân loại overlay bằng chứng hình ảnh",
-    );
+    report_pipeline_loading(opts, "Lọc caption", "Phân loại overlay bằng chứng hình ảnh");
     let (filtered_ocr_cues, filter_report) = classify_recurrent_ocr_cues(
         backend.as_ref(),
         video_path,
@@ -1769,7 +1799,7 @@ async fn process_video_pipeline(
     let mut freezes = Vec::new();
 
     if opts.tts_enabled {
-        report_pipeline_progress(opts, "TTS", 0, 1, "Đang tạo hoặc nạp audio lồng tiếng");
+        report_pipeline_loading(opts, "TTS", "Đang tạo hoặc nạp audio lồng tiếng");
         let tts_model_dir = models_dir.join("TTS");
         let align_aac = tts_dir.join("align.aac");
         let freezes_cache = tts_dir.join("freezes.json");
@@ -1823,7 +1853,7 @@ async fn process_video_pipeline(
     std::fs::write(&tmp_zh_vtt, export_raw_vtt(&final_zh_cues))?;
 
     if opts.mux_enabled {
-        report_pipeline_progress(opts, "Mux", 0, 1, "Đóng gói MKV");
+        report_pipeline_loading(opts, "Mux", "Đóng gói MKV");
         let output_mkv = output_dir.join(format!("{}.mkv", stem));
         let mux_tmp_dir = tmp_dir.join("Muxing");
         // Chỉ tái dùng .mkv cũ khi nó được mux với đúng cấu hình [mix] hiện tại.
@@ -1908,7 +1938,7 @@ fn build_dub_track(
         opts.mix.ducking,
         opts.mix.duck_volume
     );
-    let out = build_dub_mix(
+    let out = build_dub_mix_with_progress(
         video_path,
         tmp_dir,
         Some(aac),
@@ -1918,6 +1948,16 @@ fn build_dub_track(
         &opts.mix,
         false,
         duration_ms,
+        |current, total| {
+            report_pipeline_progress_with_unit(
+                opts,
+                "Tách vocal MDX",
+                current,
+                total,
+                "chunk",
+                format!("Chunk {current}/{total}"),
+            );
+        },
     )?;
     Ok(Some(out.mix_aac))
 }

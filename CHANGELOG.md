@@ -10,6 +10,10 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 - Đổi tên package thư viện TUI từ `cli_gui_form` thành `tui` và đồng bộ các import trong ứng dụng, examples, tài liệu và lockfiles.
 - Cập nhật kế hoạch đối chiếu subtitle OCR–Sherpa hai lượt với trạng thái triển khai opt-in, giới hạn hiện tại và các bước benchmark còn lại.
 
+### Fixed
+- Chuyển thanh tiến trình sang cập nhật chunk MDX-Net thực tế; chỉ dùng spinner cho công đoạn chưa có tổng số bước xác định.
+- Tô màu timestamp và mức độ log theo severity để gần với giao diện mẫu TUI hơn.
+
 ## [0.7.3] — 2026-12-01
 
 ### Changed

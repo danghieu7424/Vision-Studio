@@ -57,6 +57,20 @@ pub fn separate_stems(
     params: MdxParams,
     threads: usize,
 ) -> Result<Stems> {
+    separate_stems_with_progress(mix, model_path, params, threads, |_, _| {})
+}
+
+/// Run MDX-Net separation and report `(completed_chunks, total_chunks)` as work advances.
+pub fn separate_stems_with_progress<F>(
+    mix: &Stereo,
+    model_path: &Path,
+    params: MdxParams,
+    threads: usize,
+    mut on_progress: F,
+) -> Result<Stems>
+where
+    F: FnMut(usize, usize),
+{
     let _ = ort::init().commit();
 
     if mix.sample_rate != STEM_SAMPLE_RATE {
@@ -99,7 +113,6 @@ pub fn separate_stems(
     }
 
     let stft = Stft::new(params.n_fft, params.hop);
-    let mut session = MdxSession::load(model_path, &params, threads)?;
     let chunk_window = symmetric_hann(chunk);
 
     let mut acc_vocals = vec![[0.0f32; 2]; padded_len];
@@ -110,6 +123,9 @@ pub fn separate_stems(
     } else {
         (padded_len - chunk) / gen_size + 1
     };
+    if total_chunks > 0 {
+        on_progress(0, total_chunks);
+    }
     tracing::info!(
         "[Demux] MDX-Net: {} mẫu, chunk {} mẫu, {} chunk ({} bin FFT)",
         n_samples,
@@ -118,6 +134,7 @@ pub fn separate_stems(
         params.n_fft
     );
 
+    let mut session = MdxSession::load(model_path, &params, threads)?;
     let started = Instant::now();
     let mut start = 0usize;
     let mut chunk_idx = 0usize;
@@ -165,6 +182,7 @@ pub fn separate_stems(
 
         start += gen_size;
         chunk_idx += 1;
+        on_progress(chunk_idx, total_chunks);
         if chunk_idx.is_multiple_of(4) || chunk_idx == total_chunks {
             tracing::info!(
                 "[Demux] MDX-Net {}/{} chunk ({:.1}s)",

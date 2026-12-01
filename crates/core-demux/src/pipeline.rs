@@ -4,7 +4,7 @@
 //! pipeline only re-mixes (fast) instead of re-separating stems.
 
 use crate::demux::demux_video;
-use crate::mdx::separate_stems;
+use crate::mdx::separate_stems_with_progress;
 use crate::mix::{
     MixConfig, MixStats, decode_to_stereo, encode_aac_pipe, ensure_44k_stereo_wav, read_wav_stereo,
     render_mix, write_wav_f32,
@@ -54,6 +54,21 @@ pub fn ensure_audio_stems(
     threads: usize,
     force_stems: bool,
 ) -> Result<(PathBuf, PathBuf)> {
+    ensure_audio_stems_with_progress(video, tmp_dir, model, threads, force_stems, |_, _| {})
+}
+
+/// Ensure audio stems exist and report MDX-Net chunk progress when separation is needed.
+pub fn ensure_audio_stems_with_progress<F>(
+    video: &Path,
+    tmp_dir: &Path,
+    model: Option<&Path>,
+    threads: usize,
+    force_stems: bool,
+    mut on_progress: F,
+) -> Result<(PathBuf, PathBuf)>
+where
+    F: FnMut(usize, usize),
+{
     let audio_dir = tmp_dir.join("Audio");
     std::fs::create_dir_all(&audio_dir)?;
 
@@ -77,7 +92,13 @@ pub fn ensure_audio_stems(
 
     let model_path = resolve_mdx_model(model)?;
     let source = read_wav_stereo(&audio_44k)?;
-    let stems = separate_stems(&source, &model_path, Default::default(), threads)?;
+    let stems = separate_stems_with_progress(
+        &source,
+        &model_path,
+        Default::default(),
+        threads,
+        &mut on_progress,
+    )?;
     write_wav_f32(&vocals_path, &stems.vocals)?;
     write_wav_f32(&background_path, &stems.background)?;
     tracing::info!("[Demux] Đã lưu stem: {}", audio_dir.display());
@@ -104,11 +125,48 @@ pub fn build_dub_mix(
     force_stems: bool,
     original_video_duration_ms: u64,
 ) -> Result<DubMixOutput> {
+    build_dub_mix_with_progress(
+        video,
+        tmp_dir,
+        align_aac,
+        freezes,
+        model,
+        threads,
+        config,
+        force_stems,
+        original_video_duration_ms,
+        |_, _| {},
+    )
+}
+
+/// Build the dub mix and report MDX-Net chunk progress if stem separation is required.
+#[allow(clippy::too_many_arguments)]
+pub fn build_dub_mix_with_progress<F>(
+    video: &Path,
+    tmp_dir: &Path,
+    align_aac: Option<&Path>,
+    freezes: &[VideoFreezeSegment],
+    model: Option<&Path>,
+    threads: usize,
+    config: &MixConfig,
+    force_stems: bool,
+    original_video_duration_ms: u64,
+    mut on_progress: F,
+) -> Result<DubMixOutput>
+where
+    F: FnMut(usize, usize),
+{
     let audio_dir = tmp_dir.join("Audio");
     std::fs::create_dir_all(&audio_dir)?;
     // 1-3. Split, normalize, and cache the original vocal/background stems.
-    let (vocals_path, background_path) =
-        ensure_audio_stems(video, tmp_dir, model, threads, force_stems)?;
+    let (vocals_path, background_path) = ensure_audio_stems_with_progress(
+        video,
+        tmp_dir,
+        model,
+        threads,
+        force_stems,
+        &mut on_progress,
+    )?;
     let vocals = read_wav_stereo(&vocals_path)?;
     let background = read_wav_stereo(&background_path)?;
 

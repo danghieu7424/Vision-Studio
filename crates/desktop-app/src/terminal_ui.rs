@@ -133,23 +133,7 @@ pub(crate) async fn run_tui_mode(args: Vec<String>) -> Result<()> {
 
     loop {
         while let Ok(update) = progress_rx.try_recv() {
-            if update.current == 0 {
-                task = TaskWidget::new_loading(
-                    "pipeline_progress",
-                    sanitize_terminal_text(&update.stage),
-                    sanitize_terminal_text(&update.detail),
-                    Theme::CYAN,
-                );
-            } else {
-                task.switch_to_progress(
-                    sanitize_terminal_text(&update.stage),
-                    update.total,
-                    "bước",
-                    elapsed_text(started),
-                    sanitize_terminal_text(&update.detail),
-                );
-                task.update_progress(update.current, elapsed_text(started));
-            }
+            apply_pipeline_progress(&mut task, update, started);
         }
 
         if worker.as_ref().is_some_and(JoinHandle::is_finished) {
@@ -298,6 +282,21 @@ pub(crate) async fn run_tui_mode(args: Vec<String>) -> Result<()> {
     }
 }
 
+fn apply_pipeline_progress(task: &mut TaskWidget, update: PipelineProgress, started: Instant) {
+    let stage = sanitize_terminal_text(&update.stage);
+    let detail = sanitize_terminal_text(&update.detail);
+    match update.total {
+        Some(total) => {
+            let elapsed = elapsed_text(started);
+            task.switch_to_progress(stage, total, update.unit, elapsed.clone(), detail);
+            task.update_progress(update.current, elapsed);
+        }
+        None => {
+            *task = TaskWidget::new_loading("pipeline_progress", stage, detail, Theme::CYAN);
+        }
+    }
+}
+
 fn elapsed_text(started: Instant) -> String {
     format!("{}s", started.elapsed().as_secs())
 }
@@ -313,6 +312,35 @@ fn log_line(message: String) -> Line<'static> {
     } else {
         (Icons::INFO, Theme::SECONDARY)
     };
+
+    if let Some((timestamp, remainder)) = message.split_once(' ')
+        && let Some((level, body)) = remainder.split_once(' ')
+    {
+        let level_color = match level {
+            "ERROR" => Theme::ERROR,
+            "WARN" => Theme::WARNING,
+            "INFO" => Theme::CYAN,
+            "DEBUG" | "TRACE" => Theme::MUTED,
+            _ => {
+                return Line::from(vec![
+                    Span::styled(icon, Style::default().fg(color)),
+                    Span::styled(message, Style::default().fg(Theme::FG)),
+                ]);
+            }
+        };
+        return Line::from(vec![
+            Span::styled(icon, Style::default().fg(color)),
+            Span::styled(format!(" {timestamp} "), Style::default().fg(Theme::MUTED)),
+            Span::styled(
+                format!("[{level}] "),
+                Style::default()
+                    .fg(level_color)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(body.to_string(), Style::default().fg(Theme::FG)),
+        ]);
+    }
+
     Line::from(vec![
         Span::styled(icon, Style::default().fg(color)),
         Span::styled(message, Style::default().fg(Theme::FG)),
@@ -325,10 +353,65 @@ fn sanitize_terminal_text(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::sanitize_terminal_text;
+    use super::{PipelineProgress, apply_pipeline_progress, log_line, sanitize_terminal_text};
+    use std::time::Instant;
+    use tui::{TaskState, Theme};
 
     #[test]
     fn terminal_text_does_not_forward_control_characters() {
         assert_eq!(sanitize_terminal_text("status\u{1b}[31m\n"), "status[31m");
+    }
+
+    #[test]
+    fn pipeline_progress_uses_loading_only_without_a_known_total() {
+        let started = Instant::now();
+        let mut task = super::TaskWidget::new_loading(
+            "pipeline_progress",
+            "Preparing",
+            "Starting",
+            super::Theme::CYAN,
+        );
+
+        apply_pipeline_progress(
+            &mut task,
+            PipelineProgress {
+                stage: "MDX-Net".to_string(),
+                current: 0,
+                total: Some(38),
+                unit: "chunk".to_string(),
+                detail: "Chunk 0/38".to_string(),
+            },
+            started,
+        );
+        assert!(matches!(
+            &task.state,
+            TaskState::Running {
+                current: 0,
+                total: 38,
+                ..
+            }
+        ));
+
+        apply_pipeline_progress(
+            &mut task,
+            PipelineProgress {
+                stage: "Preparing".to_string(),
+                current: 0,
+                total: None,
+                unit: "step".to_string(),
+                detail: "Waiting for media".to_string(),
+            },
+            started,
+        );
+        assert!(matches!(&task.state, TaskState::Loading { .. }));
+    }
+
+    #[test]
+    fn log_lines_style_timestamp_and_severity_separately() {
+        let line = log_line("2026-12-01T15:00:00Z INFO core: ready".to_string());
+
+        assert_eq!(line.spans[1].content, " 2026-12-01T15:00:00Z ");
+        assert_eq!(line.spans[2].content, "[INFO] ");
+        assert_eq!(line.spans[2].style.fg, Some(Theme::CYAN));
     }
 }
