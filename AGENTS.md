@@ -20,3 +20,4 @@ Training runs must not be started without an explicit request. A failed evaluato
 - Kaggle kernels must set `CUDA_VISIBLE_DEVICES=0`, install the pinned media/QLoRA dependencies, map `/kaggle/input/<dataset>` explicitly, and write logs/artifacts to `/kaggle/working/`.
 - A smoke inference kernel may be pushed before training. Do not create a training trigger or start a training kernel without explicit approval.
 - When polling Kaggle, use the notebook URL slug and stop after the agreed timeout; report `QUEUED`, `RUNNING`, `COMPLETE`, or `ERROR` exactly as returned by the CLI.
+- For Kaggle notebooks managed through Playwright MCP, stop the Kaggle Session using the UI power control when finished; do not call Playwright MCP `browser_close` because it can terminate the MCP process.

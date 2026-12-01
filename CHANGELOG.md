@@ -9,6 +9,7 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 - Rebuilt the v0.5 dataset with 121 media-backed chunks (82 train / 21 validation / 18 blind-test); validation confirms all 229 `SPK` records use mapped descriptions and all 23 source labels are covered.
 - Published the v0.5 payload to the private Kaggle dataset; Kaggle reports `ready`, and remote listing confirms the train/validation/test manifests, training/inference scripts, config, and media are present.
 - Completed v0.5 training on Kaggle T4 (6 epochs; train loss `0.030993`, validation loss `0.090168`, sample schema `5/5`, peak VRAM `10.219 GiB`) and blind EP06 inference (18/18 chunks schema-valid, IDs conform to `Sxx`, peak VRAM `3.904 GiB`); downloaded adapter, logs, predictions, and stitched VTT as `runs/train/v0.5_ep01-05_with_ep06.zip` (147 MiB).
+- Accepted the downloaded v0.5 artifact locally: ZIP CRC passes, 18/18 schema-valid rows retain cumulative state, and Rust `core-qa` matches all 71 dialogue cues by timestamp, speaker ID, and text. The Rust-normalized VTT scores CER `19.07%`, similarity `88.56%`, and speaker attribution `50/71` (`70.42%`); the raw downloaded VTT's CER is inflated by duplicate speech/subtitle tracks. Detailed per-chunk profiles and the character-level confusion matrix are in `runs/v0.5-ep01-05/EP06_acceptance_report.md`.
 - Added the read-only `evaluate_ep06_v04.py` check: EP06 text CER `14.77%`, SequenceMatcher similarity `92.04%`, and speaker attribution `39/75` (`52.00%`) after anchoring IDs to their first overlapping labeled cue; only 69/75 predicted dialogue cues overlap a reference cue, and 0/75 IDs satisfy the strict ID format.
 - Accepted v0.4 training and blind EP06 artifacts: 6-epoch train loss `0.168857 -> 0.027514`, validation loss `0.091142`, evaluator schema `5/5`, and peak VRAM `9.804 GiB`; the legacy permissive validator marked `18/18` chunks schema-valid, but the output used single-character IDs `S`/`A` and fails the strict speaker-ID rule.
 - Generated the Rust-stitched v0.4 artifact `EP06_pred.vtt`; invalid zero-duration `UTT`/`TXT` rows were excluded before parsing, while the regex group-index fix was synchronized to both blind runners.
@@ -32,6 +33,7 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 - Added the studio milestone working agreement in `AGENTS.md`.
 
 ### Changed
+- Ignore generated `.playwright-mcp/` outputs and document stopping Kaggle sessions through the UI power control without calling Playwright MCP `browser_close`.
 - Added profile-only descriptions to model context and made `prev_state` retain every speaker seen earlier in the episode; blind inference now merges speaker state cumulatively instead of replacing it at each chunk.
 - The v0.5 dataset builder now resolves profiles by normalized source labels, with a neutral fallback for unprofiled speakers; the strict validator rejects malformed speaker IDs and missing/unknown descriptions.
 - Diagnosed the previous dataset's 158 `SPK` rows with `unknown|unknown`: episode-local IDs were generated without looking up profiles, so v0.5 adds reviewed metadata keyed by normalized character labels.
