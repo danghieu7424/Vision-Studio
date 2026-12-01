@@ -57,6 +57,10 @@ cargo run --package desktop-app -- --cli --input input/S02E001.mp4 --output outp
   --no-mux
 ```
 
+## Sơ đồ xử lý
+
+Xem [sơ đồ đối chiếu OCR–ASR và pipeline tổng thể](./docs/pipeline-overview.md), bao gồm vai trò của Sherpa/Whisper và các file trung gian cần kiểm tra.
+
 ## Giới hạn hiện tại
 
 - Bộ lọc watermark chỉ xét OCR ở track caption `line:20%`; track subtitle thoại `line:90%` không được đưa vào danh sách để xóa. VLM chỉ xóa dòng caption được phân loại overlay với độ tin cậy cao; cue gốc, cue một ký tự và các dòng còn lại trong cùng cue được giữ nguyên. Kết quả kèm `OCR/caption_filter_report.json`.

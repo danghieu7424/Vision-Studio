@@ -2,9 +2,10 @@
 
 Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **VisionSub Studio** theo chuẩn [Keep a Changelog 1.1.0](https://keepachangelog.com/vi/1.1.0/).
 
-## [Unreleased]
+## [0.7.2] — 2026-12-01
 
 ### Added
+- Added `docs/pipeline-overview.md` with Mermaid diagrams for OCR/ASR cross-checking and the end-to-end video pipeline.
 - Added 23 label-free visual/vocal speaker profiles covering every normalized character label found in EP01-EP06.
 - Rebuilt the v0.5 dataset with 121 media-backed chunks (82 train / 21 validation / 18 blind-test); validation confirms all 229 `SPK` records use mapped descriptions and all 23 source labels are covered.
 - Published the v0.5 payload to the private Kaggle dataset; Kaggle reports `ready`, and remote listing confirms the train/validation/test manifests, training/inference scripts, config, and media are present.
@@ -33,6 +34,7 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 - Added the studio milestone working agreement in `AGENTS.md`.
 
 ### Changed
+- Bumped the workspace version to `0.7.2`.
 - Ignore generated `.playwright-mcp/` outputs and document stopping Kaggle sessions through the UI power control without calling Playwright MCP `browser_close`.
 - Added profile-only descriptions to model context and made `prev_state` retain every speaker seen earlier in the episode; blind inference now merges speaker state cumulatively instead of replacing it at each chunk.
 - The v0.5 dataset builder now resolves profiles by normalized source labels, with a neutral fallback for unprofiled speakers; the strict validator rejects malformed speaker IDs and missing/unknown descriptions.
