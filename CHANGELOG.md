@@ -5,6 +5,7 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 ## [Unreleased]
 
 ### Added
+- Thêm preset `urban_teacher_romance` cho 《女教师青梅赖上我》 với quy tắc xưng hô, vai trò giảng viên, bạn thanh mai và thuật ngữ/tên riêng theo phụ đề mẫu.
 - Thêm lượt Sherpa opt-in theo các cửa sổ thời gian cue thoại OCR, gộp cửa sổ chồng lấn, giữ timestamp vocal tuyệt đối và ghi evidence riêng vào báo cáo cross-check.
 - Thêm CLI chẩn đoán OCR–Sherpa dùng cache sẵn có, chạy OCR-window Sherpa riêng theo time range và xuất JSON cùng VTT đề xuất phục hồi để duyệt; không tự ghép vào phụ đề.
 - Thêm TUI mặc định cho binary `vss` với log cuộn, thanh cuộn, sticky follow, tiến trình theo công đoạn, màu và icon từ crate `tui`; `--cli` vẫn chạy không TUI, `--web` mở Web UI hiện có.
