@@ -88,3 +88,7 @@ Các file nằm trong `.tmp_<tên-video>/`:
 | `VLM/scene_*.json` | Checkpoint bản dịch theo từng scene để có thể tiếp tục từ cache |
 
 Nếu chỉ cần kiểm tra pipeline OCR/ASR, hãy xem các file trong `OCR/` và `ASR/` trước; không cần bật TTS hoặc mux. Pipeline không tự khẳng định ASR đúng hơn OCR: khi chúng bất đồng, hãy nghe đoạn audio và xem khung hình tại thời điểm cue.
+
+## Hướng mở rộng đang đề xuất
+
+Đang có đề xuất thêm lượt Sherpa chạy trên các cửa sổ vocal cắt theo timestamp cue OCR, rồi đối chiếu kết quả đó với Sherpa chạy trên các đoạn VAD toàn vocal. Đây là kế hoạch, chưa được triển khai: OCR vẫn là nguồn cue gốc, ASR chỉ là chứng cứ/đề xuất và không được dùng để xóa watermark hay ghi đè subtitle tự động. Xem [kế hoạch đối chiếu subtitle OCR–Sherpa hai lượt](./roadmaps/2026-12-01-two-pass-asr-ocr-subtitle-verification.md).

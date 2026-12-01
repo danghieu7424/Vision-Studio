@@ -2,6 +2,11 @@
 
 Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **VisionSub Studio** theo chuẩn [Keep a Changelog 1.1.0](https://keepachangelog.com/vi/1.1.0/).
 
+## [Unreleased]
+
+### Added
+- Thêm kế hoạch đối chiếu subtitle OCR–Sherpa hai lượt, gồm sơ đồ kiến trúc, giới hạn hiện tại, nguyên tắc bảo toàn cue và lộ trình đánh giá; chưa thay đổi hành vi pipeline.
+
 ## [0.7.3] — 2026-12-01
 
 ### Changed
