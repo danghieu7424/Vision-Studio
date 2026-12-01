@@ -24,15 +24,6 @@ pub enum QaLintError {
         forbidden: String,
         suggestions: Vec<String>,
     },
-    #[error(
-        "LỖI ĐẢO VAI XƯNG HÔ: {speaker_id} -> {listener_id} dùng cặp tự xưng/gọi đối phương theo hướng ngược ('{self_pronoun}' rồi '{target_pronoun}')"
-    )]
-    ReversedPronounPair {
-        speaker_id: String,
-        listener_id: String,
-        self_pronoun: String,
-        target_pronoun: String,
-    },
     #[error("Translated text for cue {0} is empty")]
     EmptyTranslation(usize),
     #[error(
@@ -94,23 +85,6 @@ impl PronounLinter {
                     });
                 }
             }
-
-            if !has_ordered_pronoun_pair(&tokens, &edge.self_pronouns, &edge.target_pronouns)
-                && let Some(reverse_edge) =
-                    graph.get_directed_rule(&translated.listener_id, &translated.speaker_id)
-                && let Some((self_pronoun, target_pronoun)) = find_ordered_pronoun_pair(
-                    &tokens,
-                    &reverse_edge.self_pronouns,
-                    &reverse_edge.target_pronouns,
-                )
-            {
-                return Err(QaLintError::ReversedPronounPair {
-                    speaker_id: translated.speaker_id.clone(),
-                    listener_id: translated.listener_id.clone(),
-                    self_pronoun,
-                    target_pronoun,
-                });
-            }
         }
 
         Ok(())
@@ -134,45 +108,6 @@ fn contains_phrase(tokens: &[&str], phrase: &str) -> bool {
     tokens
         .windows(phrase_tokens.len())
         .any(|win| win == phrase_tokens.as_slice())
-}
-
-fn has_ordered_pronoun_pair(
-    tokens: &[&str],
-    self_pronouns: &[String],
-    target_pronouns: &[String],
-) -> bool {
-    find_ordered_pronoun_pair(tokens, self_pronouns, target_pronouns).is_some()
-}
-
-fn find_ordered_pronoun_pair(
-    tokens: &[&str],
-    self_pronouns: &[String],
-    target_pronouns: &[String],
-) -> Option<(String, String)> {
-    self_pronouns.iter().find_map(|self_pronoun| {
-        target_pronouns
-            .iter()
-            .find(|target_pronoun| contains_ordered_phrases(tokens, self_pronoun, target_pronoun))
-            .map(|target_pronoun| (self_pronoun.clone(), target_pronoun.clone()))
-    })
-}
-
-fn contains_ordered_phrases(tokens: &[&str], first: &str, second: &str) -> bool {
-    let first_tokens: Vec<&str> = first.split_whitespace().collect();
-    let second_tokens: Vec<&str> = second.split_whitespace().collect();
-    if first_tokens.is_empty() || second_tokens.is_empty() {
-        return false;
-    }
-
-    tokens
-        .windows(first_tokens.len())
-        .enumerate()
-        .any(|(start, window)| {
-            window == first_tokens.as_slice()
-                && tokens[start + first_tokens.len()..]
-                    .windows(second_tokens.len())
-                    .any(|following| following == second_tokens.as_slice())
-        })
 }
 
 /// Calculate reading speed in Characters Per Second (CPS).
@@ -533,7 +468,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_reversed_pronoun_pair_when_opposite_direction_rule_exists() {
+    fn allows_valid_pronouns_when_target_precedes_self_in_sentence() {
         let mut graph = DirectedRelationshipGraph::new();
         graph.set_directed_edge(DirectedPronounEdge {
             from_id: "A".into(),
@@ -562,23 +497,15 @@ mod tests {
             speech_mode: Default::default(),
             reverb_score: 0.0,
         };
-        let reversed = TranslatedCue {
+        let valid = TranslatedCue {
             id: 1,
-            speaker_id: "A".into(),
-            listener_id: "B".into(),
-            corrected_origin: "我有叫你啊".into(),
-            vi_text: "Em có gọi anh mà.".into(),
-        };
-        let correct = TranslatedCue {
-            vi_text: "Anh có gọi em mà.".into(),
-            ..reversed.clone()
+            speaker_id: "B".into(),
+            listener_id: "A".into(),
+            corrected_origin: "你说我会来".into(),
+            vi_text: "Anh nói là em sẽ tới.".into(),
         };
 
-        assert!(matches!(
-            PronounLinter::validate_cue(&graph, &raw, &reversed),
-            Err(QaLintError::ReversedPronounPair { .. })
-        ));
-        assert!(PronounLinter::validate_cue(&graph, &raw, &correct).is_ok());
+        assert!(PronounLinter::validate_cue(&graph, &raw, &valid).is_ok());
     }
 
     #[test]
