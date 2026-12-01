@@ -7,15 +7,20 @@
 
 [paths]
 # Thư mục hoặc file video đầu vào (bắt buộc nếu không truyền --input)
-input = "input/第125集｜《溟渡收尸人》_BV1511yzJE9R.mp4"
+input = "input\\第126集｜《溟渡收尸人》_BV1te1XzfEgF.mp4"
 # Thư mục xuất thành phẩm (.mkv)
 output = "output"
 # Thể loại phim tương ứng với file trong thư mục genres/*.toml
+# Hiện đại: học đường, thanh xuân, công sở và tổng tài.
 # genre = "modern_youth"
+# Cổ trang: triều đình, cung đấu, kiếm hiệp; chú trọng tôn ti.
 # genre = "historical_drama"
+# Tiên hiệp/tu chân: tu luyện, cảnh giới, tông môn và pháp bảo.
 # genre = "xianxia_tutien"
-genre = "urban_guardian_romance"
-# genre = "urban_supernatural"
+# Đô thị hiện đại: tình cảm, chênh lệch tuổi và cách xưng hô chú/anh - em.
+# genre = "urban_guardian_romance"
+# Đô thị linh dị: ma quỷ, âm hồn, bùa chú và đạo thuật; hợp với 溟渡收尸人.
+genre = "urban_supernatural"
 
 [ocr]
 # Vùng quét phụ đề thoại đáy màn hình: y_min,y_max,x_min,x_max (tỷ lệ 0.0 -> 1.0)
