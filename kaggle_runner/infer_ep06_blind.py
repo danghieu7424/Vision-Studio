@@ -23,6 +23,7 @@ import torch
 SPK_RE = re.compile(r"^SPK\|([^|\r\n]+)\|([^|\r\n]*)\|([^|\r\n]*)$")
 UTT_RE = re.compile(r"^UTT\|([^|]+)\|([^|]+)\|([^|]+)\|([^|]+)\|([^|]+)\|(.*)$")
 TXT_RE = re.compile(r"^TXT\|([^|]+)\|([^|]+)\|([^|]+)\|(.*)$")
+SPEAKER_ID_RE = re.compile(r"^(?:S[0-9]{2}|S_UNKNOWN)$")
 
 
 def resolve_adapter(path: Path) -> Path:
@@ -64,10 +65,17 @@ def schema_valid(raw: str) -> bool:
         if not line.strip():
             continue
         if line.startswith("SPK|"):
-            seen = bool(SPK_RE.match(line)) or seen
+            m = SPK_RE.match(line)
+            if not m or not SPEAKER_ID_RE.fullmatch(m.group(1)):
+                return False
+            seen = True
         elif line.startswith("UTT|"):
             m = UTT_RE.match(line)
-            if not m or m.group(4) not in {"oral", "monologue", "telepathy", "unknown"}:
+            if (
+                not m
+                or not SPEAKER_ID_RE.fullmatch(m.group(3))
+                or m.group(4) not in {"oral", "monologue", "telepathy", "unknown"}
+            ):
                 return False
             seen = True
         elif line.startswith("TXT|"):

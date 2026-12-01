@@ -5,7 +5,8 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 ## [Unreleased]
 
 ### Added
-- Accepted v0.4 training and blind EP06 artifacts: 6-epoch train loss `0.168857 -> 0.027514`, validation loss `0.091142`, evaluator schema `5/5`, and peak VRAM `9.804 GiB`; blind inference marked `18/18` chunks schema-valid with clean stopping and no prompt leakage, but emitted only the persistent IDs `S`/`A` rather than the expected `S01`/`S02`.
+- Added the read-only `evaluate_ep06_v04.py` check: EP06 text CER `14.77%`, SequenceMatcher similarity `92.04%`, and speaker attribution `39/75` (`52.00%`) after anchoring IDs to their first overlapping labeled cue; only 69/75 predicted dialogue cues overlap a reference cue, and 0/75 IDs satisfy the strict ID format.
+- Accepted v0.4 training and blind EP06 artifacts: 6-epoch train loss `0.168857 -> 0.027514`, validation loss `0.091142`, evaluator schema `5/5`, and peak VRAM `9.804 GiB`; the legacy permissive validator marked `18/18` chunks schema-valid, but the output used single-character IDs `S`/`A` and fails the strict speaker-ID rule.
 - Generated the Rust-stitched v0.4 artifact `EP06_pred.vtt`; invalid zero-duration `UTT`/`TXT` rows were excluded before parsing, while the regex group-index fix was synchronized to both blind runners.
 - Prepared v0.4 training configuration with an unmasked Qwen EOS token appended to every supervised target, explicit greedy/EOS inference, and output directory `v0.4-ep01-05`.
 - Diagnosed v0.3 blind EP06 failure: training targets use stable `S01`-style IDs, while the runner prompt diverged from `train.py`; `train.py` also omitted EOS from supervised targets, so generation had no learned stop boundary. The runner now matches the training prompt and explicitly uses greedy decoding plus tokenizer EOS/PAD IDs; the existing adapter is not republished because it requires a v0.4 retrain after the EOS fix.
@@ -27,11 +28,13 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 - Added the studio milestone working agreement in `AGENTS.md`.
 
 ### Changed
+- Confirmed all 158 `SPK` rows in the current training JSONL use `unknown|unknown`: the dataset builder assigns episode-local IDs but does not map source labels to speaker profiles. The available roster contains names only, so v0.5 needs reviewed profile metadata keyed by normalized character labels; no dataset regeneration or Kaggle upload was performed.
 - Chuyển đổi schema trong `core-types` phân biệt rõ `sub` (`line:90%`) và `cap` (`line:20%`), đồng thời không làm mất UTT không trùng với TXT caption.
 - Removed per-title `speaker_map` and `side_role_map` configuration; train/validation now use EP01-EP05 and test uses EP06 only.
 - Hardened chunk stitching to search the complete overlap window, so an interleaved `line:20%` caption cannot prevent duplicate dialogue coalescing.
 
 ### Fixed
+- `core-types` now warns and skips `UTT`/`TXT` cues with non-positive duration instead of aborting episode stitching; the final sample evaluator uses greedy decoding and tokenizer EOS/PAD IDs, and both blind runners enforce `S[0-9]{2}` or `S_UNKNOWN`.
 - Synchronized the corrected EP04-EP06 subtitle sources, including EP06's `00:01:32.003` `line:90%` setting; no Kaggle upload was performed.
 - Đồng nhất `tokenizers` không dùng feature `esaxx_fast`/CRT tĩnh trên MSVC, tránh xung đột `/MT` và `/MD` với `ort-sys`.
 - Sửa bridge freeze của `core-demux` để không làm mất mẫu và điều chỉnh thời gian attack ducking để giữ đúng độ dài/điều kiện kiểm thử.

@@ -249,10 +249,13 @@ pub fn parse_spk_utt_txt(raw: &str) -> Result<SpkUttTxtChunk, String> {
             let start_ms = parse_timestamp_ms(fields[0])?;
             let end_ms = parse_timestamp_ms(fields[1])?;
             if end_ms <= start_ms {
-                return Err(format!(
-                    "line {}: UTT t1 must be greater than t0",
-                    line_number + 1
-                ));
+                tracing::warn!(
+                    "Skipping UTT cue with non-positive duration at line {}: {}..{} ms",
+                    line_number + 1,
+                    start_ms,
+                    end_ms
+                );
+                continue;
             }
             output.utterances.push(UttRecord {
                 start_ms,
@@ -270,10 +273,13 @@ pub fn parse_spk_utt_txt(raw: &str) -> Result<SpkUttTxtChunk, String> {
             let start_ms = parse_timestamp_ms(fields[0])?;
             let end_ms = parse_timestamp_ms(fields[1])?;
             if end_ms <= start_ms {
-                return Err(format!(
-                    "line {}: TXT t1 must be greater than t0",
-                    line_number + 1
-                ));
+                tracing::warn!(
+                    "Skipping TXT cue with non-positive duration at line {}: {}..{} ms",
+                    line_number + 1,
+                    start_ms,
+                    end_ms
+                );
+                continue;
             }
             output.screen_texts.push(TxtRecord {
                 start_ms,
@@ -410,7 +416,7 @@ pub fn stitch_spk_utt_txt_chunks(
 
 #[cfg(test)]
 mod spk_utt_txt_tests {
-    use super::{SpkUttTxtChunk, StitchChunkPrediction, parse_spk_utt_txt, stitch_spk_utt_txt_chunks};
+    use super::{StitchChunkPrediction, parse_spk_utt_txt, stitch_spk_utt_txt_chunks};
     use std::collections::HashMap;
 
     #[test]
@@ -481,8 +487,17 @@ mod spk_utt_txt_tests {
     }
 
     #[test]
-    fn rejects_non_increasing_timestamp() {
-        assert!(parse_spk_utt_txt("UTT|00:00:02.000|00:00:01.000|S1|oral|low|bad").is_err());
-        let _: SpkUttTxtChunk = Default::default();
+    fn skips_non_positive_duration_cues_and_keeps_parsing() {
+        let parsed = parse_spk_utt_txt(
+            "UTT|00:00:15.100|00:00:15.100|S1|oral|low|empty\n\
+             TXT|00:00:02.000|00:00:01.000|sub|reversed\n\
+             UTT|00:00:16.000|00:00:17.000|S1|oral|high|valid\n\
+             TXT|00:00:16.000|00:00:17.000|sub|valid",
+        )
+        .unwrap();
+        assert_eq!(parsed.utterances.len(), 1);
+        assert_eq!(parsed.utterances[0].text, "valid");
+        assert_eq!(parsed.screen_texts.len(), 1);
+        assert_eq!(parsed.screen_texts[0].text, "valid");
     }
 }

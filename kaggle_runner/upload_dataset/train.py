@@ -208,7 +208,13 @@ def main() -> int:
         with torch.inference_mode():
             for row in train_rows[:5]:
                 batch, prompt_len = make_inputs(row, dataset, processor, tokenizer, device, False)
-                generated = model.generate(**batch, max_new_tokens=768)
+                generated = model.generate(
+                    **batch,
+                    max_new_tokens=768,
+                    do_sample=False,
+                    eos_token_id=tokenizer.eos_token_id,
+                    pad_token_id=tokenizer.pad_token_id or tokenizer.eos_token_id,
+                )
                 prediction = processor.batch_decode(generated[:, prompt_len:], skip_special_tokens=True)[0].strip()
                 ok = schema_valid(prediction); valid += int(ok)
                 output.write(json.dumps({"id": row["id"], "target": row["target"], "prediction": prediction, "schema_valid": ok}, ensure_ascii=False) + "\n")
