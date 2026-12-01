@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[[bin]]
+name = "asr-ocr-diagnostic"
+path = "src/bin/asr_ocr_diagnostic.rs"
+
 [dependencies]
 core-types.workspace = true
 core-qa.workspace = true
@@ -11,6 +15,7 @@ anyhow.workspace = true
 hound.workspace = true
 tracing.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 reqwest = { workspace = true, features = ["blocking"] }
 sherpa-onnx.workspace = true
 whisper-rs.workspace = true

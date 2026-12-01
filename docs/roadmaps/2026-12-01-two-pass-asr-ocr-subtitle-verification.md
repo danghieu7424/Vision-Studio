@@ -1,6 +1,6 @@
 # Kế hoạch đối chiếu subtitle OCR–Sherpa hai lượt
 
-> **Trạng thái:** Lượt OCR-window đã được triển khai opt-in; benchmark và quyết định bật mặc định còn chờ đánh giá.
+> **Trạng thái:** Lượt OCR-window đã được triển khai opt-in; đã chạy chẩn đoán thăm dò trên cache EP127, còn benchmark có transcript tham chiếu và quyết định bật mặc định.
 > **Phạm vi:** Dùng ASR trên vocal để bổ sung chứng cứ cho subtitle OCR, nhất là khi chữ bị watermark che. Không thay lõi OCR.
 
 ## Tôi hiểu ý tưởng như sau
@@ -20,9 +20,19 @@ OCR vẫn là nguồn chữ và timestamp hình ảnh. Sau khi có cue OCR và v
 - ASR có thể được gắn làm evidence cho OCR; một số đường xử lý hiện có thể bổ sung cue ASR không khớp OCR. Bộ lọc caption cũng dùng ASR như chứng cứ bảo vệ dòng có vẻ là lời nói.
 - Đã thêm lượt Sherpa theo cửa sổ của cue thoại OCR (`[asr].ocr_window_sherpa_enabled`, mặc định tắt); cửa sổ chồng lấn được gộp và timestamp trả về được quy đổi về timeline vocal.
 - Evidence lượt OCR-window được ghi riêng trong `ASR/sherpa_ocr_windows.json` và `ASR/asr_ocr_crosscheck.json`. Nó không được dùng để ghi đè cue OCR hay lọc caption/watermark.
-- Chưa có benchmark cho đoạn bị watermark che, chưa chốt quy tắc tự động sửa chữ và chưa có cơ sở bật lượt mới mặc định.
+- Đã thêm CLI `asr-ocr-diagnostic` để dùng cache OCR/Sherpa/vocal hiện tại, chạy riêng lượt OCR-window trên time range được chọn và xuất báo cáo JSON cùng VTT phục hồi để duyệt; không chạy lại pipeline video và không tự hợp nhất cue.
+- Chưa có benchmark với transcript tham chiếu được người duyệt, chưa chốt quy tắc tự động sửa chữ và chưa có cơ sở bật lượt mới mặc định.
 
 Vì vậy đây là **mở rộng có mục tiêu trên pipeline hiện có**, không phải xây lại OCR/ASR từ đầu. Xem thêm [tổng quan pipeline](../pipeline-overview.md) và [đánh giá Sherpa/caption filter](../reviews/2026-11-29-sherpa-caption-filter-evaluate.md).
+
+### Kết quả chẩn đoán thăm dò EP127
+
+- Dùng cache OCR, full-track Sherpa-VAD và vocal mono 16 kHz có sẵn cho `95,000–135,000 ms`; không chạy lại toàn pipeline.
+- Có 28 cue thoại OCR và 23 span Sherpa-VAD trong vùng. OCR-window Sherpa gộp thành một cửa sổ `94,700–135,300 ms` (300 ms padding), nhận dạng được 23 span.
+- Chuỗi OCR lặp `原创大虎动画` xuất hiện trong 19 cue: 10 cue chỉ có chuỗi lặp (ứng viên watermark), 9 cue có cả chuỗi lặp và chữ khác; 9 cue còn lại không có chuỗi lặp. Đây là heuristic để rà soát, không phải xác nhận watermark tuyệt đối.
+- Đối chiếu VAD: 18 span được hỗ trợ về chữ, 4 span có bất đồng cần xem lại và 1 span chồng lên OCR chỉ có chuỗi lặp. VTT chỉ đề xuất cue `算了算了。` tại `01:42.400–01:43.460`, đánh dấu timestamp VAD là gần đúng.
+- Báo cáo JSON lưu overlap, độ tương tự ký tự, phân loại từng cue và kết quả OCR-window; VTT là sidecar duyệt thủ công. Cả hai nằm trong cache cục bộ `input/.tmp_第127集｜《溟渡收尸人》_BV1jp1ezsEWv/ASR/` và không được ghép vào phụ đề đầu ra.
+- Đây là lượt thăm dò, chưa có người xác nhận transcript chuẩn; các mismatch và candidate vẫn cần nghe/xem lại trước khi dùng làm benchmark hoặc sửa phụ đề.
 
 ## Sơ đồ định hướng
 

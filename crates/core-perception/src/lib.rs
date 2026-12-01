@@ -1,6 +1,7 @@
 //! Multimodal perception: native PaddleOCR ONNX + Whisper ASR (`whisper-rs`) with energy VAD,
 //! DSP reverb/monologue detection, and crowd-chorus classification.
 
+pub mod asr_ocr_diagnostics;
 pub mod denoise;
 pub mod ocr;
 pub mod sherpa;

@@ -714,6 +714,7 @@ dependencies = [
  "pure-onnx-ocr",
  "reqwest",
  "serde",
+ "serde_json",
  "sherpa-onnx",
  "tracing",
  "whisper-rs",
