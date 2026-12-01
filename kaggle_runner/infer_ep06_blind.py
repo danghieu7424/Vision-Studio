@@ -100,7 +100,7 @@ def stitch_episode_vtt(rows: list[dict], speaker_map: dict[str, str], overlap: f
         for line in row["prediction"].splitlines():
             m = UTT_RE.match(line.strip())
             if m:
-                cues.append((offset + ts_seconds(m.group(1)), offset + ts_seconds(m.group(2)), "utt", m.group(3), m.group(7), m.group(4)))
+                cues.append((offset + ts_seconds(m.group(1)), offset + ts_seconds(m.group(2)), "utt", m.group(3), m.group(6), m.group(4)))
                 continue
             m = TXT_RE.match(line.strip())
             if m and m.group(3) != "ignore":

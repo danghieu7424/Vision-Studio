@@ -5,6 +5,8 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 ## [Unreleased]
 
 ### Added
+- Accepted v0.4 training and blind EP06 artifacts: 6-epoch train loss `0.168857 -> 0.027514`, validation loss `0.091142`, evaluator schema `5/5`, and peak VRAM `9.804 GiB`; blind inference marked `18/18` chunks schema-valid with clean stopping and no prompt leakage, but emitted only the persistent IDs `S`/`A` rather than the expected `S01`/`S02`.
+- Generated the Rust-stitched v0.4 artifact `EP06_pred.vtt`; invalid zero-duration `UTT`/`TXT` rows were excluded before parsing, while the regex group-index fix was synchronized to both blind runners.
 - Prepared v0.4 training configuration with an unmasked Qwen EOS token appended to every supervised target, explicit greedy/EOS inference, and output directory `v0.4-ep01-05`.
 - Diagnosed v0.3 blind EP06 failure: training targets use stable `S01`-style IDs, while the runner prompt diverged from `train.py`; `train.py` also omitted EOS from supervised targets, so generation had no learned stop boundary. The runner now matches the training prompt and explicitly uses greedy decoding plus tokenizer EOS/PAD IDs; the existing adapter is not republished because it requires a v0.4 retrain after the EOS fix.
 - Evaluated v0.3 blind EP06 inference: all 18 chunks were marked schema-invalid; generated text contained malformed `SPK`/`UTT`/`TXT` rows, prompt leakage, and truncation. A best-effort Rust stitch produced `EP06_pred.vtt` after filtering parseable rows, but it is not a passing model evaluation.
