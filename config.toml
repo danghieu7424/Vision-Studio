@@ -7,7 +7,7 @@
 
 [paths]
 # Thư mục hoặc file video đầu vào (bắt buộc nếu không truyền --input)
-input = "input\\第126集｜《溟渡收尸人》_BV1te1XzfEgF.mp4"
+input = "input\\第127集｜《溟渡收尸人》_BV1jp1ezsEWv.mp4"
 # Thư mục xuất thành phẩm (.mkv)
 output = "output"
 # Thể loại phim tương ứng với file trong thư mục genres/*.toml
