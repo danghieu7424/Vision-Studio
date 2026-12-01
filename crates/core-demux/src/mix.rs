@@ -16,6 +16,8 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+pub const MIX_RENDER_VERSION: u32 = 2;
+
 /// De-interleaved stereo audio kept in RAM.
 #[derive(Debug, Clone)]
 pub struct Stereo {
@@ -79,6 +81,7 @@ impl Default for MixConfig {
 /// Measurements written next to the rendered mix for quality review.
 #[derive(Debug, Clone, Serialize)]
 pub struct MixStats {
+    pub mix_version: u32,
     pub sample_rate: u32,
     pub duration_ms: u64,
     pub freeze_points: usize,
@@ -550,6 +553,7 @@ pub fn render_mix(
         frames,
     };
     let stats = MixStats {
+        mix_version: MIX_RENDER_VERSION,
         sample_rate: sr,
         duration_ms: mix.duration_ms(),
         freeze_points: normalize_freezes(freezes).len(),

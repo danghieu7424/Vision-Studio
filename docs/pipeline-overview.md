@@ -50,7 +50,7 @@ flowchart TD
     QA["QA: đối chiếu cue ID, độ đầy đủ,<br/>ngôn ngữ và xưng hô; retry khi lỗi"]
     VTT["Xuất phụ đề .vi.vtt và .zh.vtt"]
     TTS{"Bật TTS?"}
-    DUB["Tạo thoại Việt, căn thời gian<br/>và freeze frame nếu cần"]
+    DUB["TTS tối đa 1.5x trên timeline gốc<br/>giữ audio tail nếu dài hơn video"]
     MUX{"Bật mux?"}
     MKV["Đóng gói MKV<br/>video + audio mix + phụ đề"]
     VIOUT["Xuất .vi.vtt"]

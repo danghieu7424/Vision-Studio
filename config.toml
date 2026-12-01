@@ -50,6 +50,8 @@ rate_limit_ms = 4500
 [tts]
 # Bật/tắt lồng tiếng TTS tiếng Việt
 enabled = true
+# TTS tăng tốc tối đa 1.5x; video giữ timeline/tốc độ gốc, không freeze theo từng câu.
+# Nếu TTS vượt phần đuôi video, giữ nguyên audio và ghi cảnh báo thay vì kéo giãn video hoặc cắt audio.
 # Tên giọng đọc trong voices_v3_turbo.json
 voice = "Trúc Ly"
 # Số luồng CPU cho ONNX TTS

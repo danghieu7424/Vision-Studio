@@ -2,6 +2,17 @@
 
 Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **VisionSub Studio** theo chuẩn [Keep a Changelog 1.1.0](https://keepachangelog.com/vi/1.1.0/).
 
+## [0.7.3] — 2026-12-01
+
+### Changed
+- TTS tăng tốc tối đa `1.5x`; mặc định giữ video và phụ đề trên timeline nguồn `1x`, không freeze video theo từng câu.
+- Trộn các câu TTS chồng nhau bằng float và soft-limit một lần sau khi cộng để tránh cộng bão hòa PCM theo từng cue.
+
+### Fixed
+- Căn đầu mỗi cue TTS theo timestamp nguồn thay vì cộng dồn mọi freeze trước đó; ghi `overrun_ms` để nhận biết câu vẫn vượt slot sau khi chạm trần tốc độ.
+- Giữ nguyên phần đuôi audio TTS vượt thời lượng video trong track mix thay vì cắt ngắn; track video vẫn giữ tốc độ và thời lượng nguồn.
+- Thêm phiên bản chính sách vào cache TTS, cache mix và mux stamp để lần chạy sau tạo lại artifact theo timeline mới, không tái sử dụng audio/video cũ.
+
 ## [0.7.2] — 2026-12-01
 
 ### Added

@@ -7,7 +7,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use core_demux::{MixConfig, build_dub_mix, ensure_audio_stems};
+use core_demux::{MIX_RENDER_VERSION, MixConfig, build_dub_mix, ensure_audio_stems};
 use core_ingestion::{
     chunk_cues_into_scenes_with_limit, detect_scene_cuts, extract_audio_16khz_mono,
     extract_keyframe, probe_duration_ms,
@@ -1458,7 +1458,14 @@ async fn process_video_pipeline(
         let tts_model_dir = models_dir.join("TTS");
         let align_aac = tts_dir.join("align.aac");
         let freezes_cache = tts_dir.join("freezes.json");
-        if align_aac.exists() && freezes_cache.exists() && !opts.force_tts {
+        let alignment_version_cache = tts_dir.join("alignment.version");
+        let alignment_cache_current = std::fs::read_to_string(&alignment_version_cache)
+            .is_ok_and(|version| tts_alignment_cache_version_matches(&version));
+        if align_aac.exists()
+            && freezes_cache.exists()
+            && alignment_cache_current
+            && !opts.force_tts
+        {
             tracing::info!(
                 "[CACHE HIT] TTS dubbing loaded from {}",
                 align_aac.display()
@@ -1484,6 +1491,10 @@ async fn process_video_pipeline(
             std::fs::write(
                 &freezes_cache,
                 serde_json::to_string_pretty(&dub_out.freeze_segments)?,
+            )?;
+            std::fs::write(
+                &alignment_version_cache,
+                format!("{}\n", core_tts::TTS_ALIGNMENT_POLICY_VERSION),
             )?;
             freezes = dub_out.freeze_segments;
             final_cues = dub_out.shifted_vi_cues;
@@ -1594,7 +1605,7 @@ fn build_dub_track(
 
 /// Remember the `[mix]` settings a `.mkv` was muxed with, so later runs can tell when the
 /// cached output no longer matches `config.toml`.
-const MUX_STAMP_VERSION: u32 = 2;
+const MUX_STAMP_VERSION: u32 = 3;
 
 /// Write the inputs that affect the MKV track layout as well as the mix settings.
 ///
@@ -1603,6 +1614,7 @@ const MUX_STAMP_VERSION: u32 = 2;
 fn write_mux_stamp(path: &Path, mix: &MixConfig, keep_original_audio: bool) -> anyhow::Result<()> {
     let stamp = serde_json::json!({
         "version": MUX_STAMP_VERSION,
+        "mix_version": MIX_RENDER_VERSION,
         "dub_volume": mix.dub_volume,
         "original_vocal_volume": mix.original_vocal_volume,
         "background_volume": mix.background_volume,
@@ -1622,6 +1634,22 @@ fn mix_cache_matches(stats_path: &Path, mix: &MixConfig) -> bool {
     let Ok(stats) = serde_json::from_str::<serde_json::Value>(&text) else {
         return false;
     };
+    mix_cache_stats_match(&stats, mix)
+}
+
+fn tts_alignment_cache_version_matches(version: &str) -> bool {
+    version
+        .trim()
+        .parse::<u32>()
+        .is_ok_and(|version| version == core_tts::TTS_ALIGNMENT_POLICY_VERSION)
+}
+
+fn mix_cache_stats_match(stats: &serde_json::Value, mix: &MixConfig) -> bool {
+    if stats.get("mix_version").and_then(serde_json::Value::as_u64)
+        != Some(MIX_RENDER_VERSION as u64)
+    {
+        return false;
+    }
     let close = |key: &str, want: f32| {
         stats
             .get(key)
@@ -1815,5 +1843,46 @@ mod asr_evidence_tests {
     #[test]
     fn whisper_is_disabled_by_default() {
         assert!(!PipelineOptions::default().whisper_enabled);
+    }
+}
+
+#[cfg(test)]
+mod mix_cache_tests {
+    use super::*;
+
+    fn stats(version: Option<u32>, mix: &MixConfig) -> serde_json::Value {
+        let mut stats = serde_json::json!({
+            "dub_volume": mix.dub_volume,
+            "original_vocal_volume": mix.original_vocal_volume,
+            "background_volume": mix.background_volume,
+            "duck_volume": mix.duck_volume,
+            "ducking": mix.ducking,
+        });
+        if let Some(version) = version {
+            stats["mix_version"] = serde_json::json!(version);
+        }
+        stats
+    }
+
+    #[test]
+    fn mix_cache_rejects_stats_written_before_the_timeline_policy_change() {
+        let mix = MixConfig::default();
+        assert!(!mix_cache_stats_match(&stats(None, &mix), &mix));
+        assert!(!mix_cache_stats_match(
+            &stats(Some(MIX_RENDER_VERSION - 1), &mix),
+            &mix
+        ));
+        assert!(mix_cache_stats_match(
+            &stats(Some(MIX_RENDER_VERSION), &mix),
+            &mix
+        ));
+        let current_tts_version = core_tts::TTS_ALIGNMENT_POLICY_VERSION;
+        assert!(!tts_alignment_cache_version_matches(
+            &current_tts_version.saturating_sub(1).to_string()
+        ));
+        assert!(tts_alignment_cache_version_matches(&format!(
+            "{current_tts_version}\n"
+        )));
+        assert!(!tts_alignment_cache_version_matches("invalid"));
     }
 }

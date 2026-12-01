@@ -61,6 +61,10 @@ cargo run --package desktop-app -- --cli --input input/S02E001.mp4 --output outp
 
 Xem [sơ đồ đối chiếu OCR–ASR và pipeline tổng thể](./docs/pipeline-overview.md), bao gồm vai trò của Sherpa/Whisper và các file trung gian cần kiểm tra.
 
+## TTS và timeline
+
+TTS có thể tăng tốc đến `1.5x`, nhưng video và cue vẫn bám timeline gốc ở tốc độ `1x`; hệ thống không chèn freeze ở giữa video chỉ để vừa một câu thoại. Nếu câu vẫn dài hơn slot sau khi chạm trần, `TTS/tts_align.log` ghi rõ phần overrun và các câu được trộn trên cùng timeline bằng float rồi soft-limit. Nếu TTS cuối tập vượt thời lượng video, mix giữ nguyên phần audio đó; track audio có thể dài hơn track video.
+
 ## Giới hạn hiện tại
 
 - Bộ lọc watermark chỉ xét OCR ở track caption `line:20%`; track subtitle thoại `line:90%` không được đưa vào danh sách để xóa. VLM chỉ xóa dòng caption được phân loại overlay với độ tin cậy cao; cue gốc, cue một ký tự và các dòng còn lại trong cùng cue được giữ nguyên. Kết quả kèm `OCR/caption_filter_report.json`.

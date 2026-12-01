@@ -1,5 +1,5 @@
 //! In-RAM Vietnamese TTS dubbing pipeline (`Trúc Ly` via VieNeu v3-Turbo ONNX)
-//! with 1.3x max FFmpeg atempo speed-up, video-freeze stretch segments, and `.tmp_<name>/TTS/{Batch,align.aac,tts_align.log}`.
+//! with 1.5x max FFmpeg atempo speed-up, source-timeline alignment, and `.tmp_<name>/TTS/{Batch,align.aac,tts_align.log}`.
 
 use crate::core::dsp::{f32_to_i16_pcm, trim_and_fade, vocal_clarity_filter};
 use crate::core::events::EventCallback;
@@ -14,9 +14,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 pub const SAMPLE_RATE: usize = 48_000;
-pub const MAX_TTS_SPEED: f64 = 1.3;
+pub const MAX_TTS_SPEED: f64 = 1.5;
+pub const TTS_ALIGNMENT_POLICY_VERSION: u32 = 2;
 
-/// A freeze-frame extension required when a Vietnamese TTS cue exceeds `1.3x` speed.
+/// A video extension at a caller-selected timeline point.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VideoFreezeSegment {
     /// Timestamp in the *original* video timeline where the freeze frame is inserted.
@@ -35,6 +36,7 @@ pub struct TtsCueDebugEntry {
     pub raw_tts_ms: u64,
     pub speed_applied: f64,
     pub freeze_added_ms: u64,
+    pub overrun_ms: u64,
     pub text: String,
 }
 
@@ -48,32 +50,32 @@ pub struct DubbingOutput {
     pub shifted_zh_cues: Vec<RawSubtitleCue>,
 }
 
-/// Pure alignment planner: given `(cue_id, start_ms, end_ms, raw_tts_ms)`, computes speed (`<= 1.3x`),
-/// optional `VideoFreezeSegment`, and shifted timeline bounds.
-pub fn plan_cue_alignment(
-    start_ms: u64,
-    end_ms: u64,
-    raw_tts_ms: u64,
-    cumulative_freeze_ms: u64,
-) -> (u64, u64, f64, u64) {
+/// Plan speech timing on the unchanged source timeline; overrun is reported, not hidden by freezing video.
+pub fn plan_cue_alignment(start_ms: u64, end_ms: u64, raw_tts_ms: u64) -> (u64, u64, f64, u64) {
     let slot_ms = end_ms.saturating_sub(start_ms).max(200);
-    let aligned_start = start_ms + cumulative_freeze_ms;
-    if raw_tts_ms <= slot_ms {
-        return (aligned_start, aligned_start + slot_ms, 1.0, 0);
-    }
     let ratio = raw_tts_ms as f64 / slot_ms as f64;
-    if ratio <= MAX_TTS_SPEED {
-        (aligned_start, aligned_start + slot_ms, ratio, 0)
-    } else {
-        let stretched_ms = ((raw_tts_ms as f64) / MAX_TTS_SPEED).ceil() as u64;
-        let freeze_ms = stretched_ms.saturating_sub(slot_ms);
-        (
-            aligned_start,
-            aligned_start + stretched_ms,
-            MAX_TTS_SPEED,
-            freeze_ms,
-        )
+    let speed = ratio.clamp(1.0, MAX_TTS_SPEED);
+    let speech_ms = ((raw_tts_ms as f64) / speed).ceil() as u64;
+    let overrun_ms = speech_ms.saturating_sub(slot_ms);
+    (
+        start_ms,
+        start_ms.saturating_add(speech_ms),
+        speed,
+        overrun_ms,
+    )
+}
+
+fn mix_tts_samples_at(timeline: &mut Vec<f32>, start_sample: usize, samples: &[f32]) -> Result<()> {
+    let required_len = start_sample
+        .checked_add(samples.len())
+        .context("TTS sample range overflow")?;
+    if timeline.len() < required_len {
+        timeline.resize(required_len, 0.0);
     }
+    for (target, sample) in timeline[start_sample..required_len].iter_mut().zip(samples) {
+        *target += sample;
+    }
+    Ok(())
 }
 
 /// Shift subtitle timestamps forward for every `VideoFreezeSegment` occurring at or before the cue's end.
@@ -153,10 +155,9 @@ pub fn synthesize_aligned_dub(
     let mut engine = VietNEUTurboEngine::new(&v3turbo_dir, threads.max(2), false, &events)
         .context("Failed to load VieNeu v3-Turbo ONNX engine")?;
 
-    let mut timeline_pcm: Vec<i16> = Vec::new();
-    let mut freeze_segments: Vec<VideoFreezeSegment> = Vec::new();
+    let mut timeline_samples: Vec<f32> = Vec::new();
+    let freeze_segments: Vec<VideoFreezeSegment> = Vec::new();
     let mut debug_entries: Vec<TtsCueDebugEntry> = Vec::new();
-    let mut cumulative_freeze_ms = 0u64;
     let mut log_buf = String::new();
     let _ = writeln!(
         log_buf,
@@ -164,10 +165,11 @@ pub fn synthesize_aligned_dub(
         voice, MAX_TTS_SPEED
     );
 
-    let dialogue_cues: Vec<&FinalSubtitleCue> = vi_cues
+    let mut dialogue_cues: Vec<&FinalSubtitleCue> = vi_cues
         .iter()
         .filter(|c| c.vtt_settings.as_deref() != Some("line:20%"))
         .collect();
+    dialogue_cues.sort_by_key(|cue| (cue.start_ms, cue.end_ms, cue.id));
     tracing::info!(
         "[TTS] Synthesizing {} dialogue cues in RAM with voice '{}'",
         dialogue_cues.len(),
@@ -195,20 +197,15 @@ pub fn synthesize_aligned_dub(
         let clarified = vocal_clarity_filter(&trimmed, SAMPLE_RATE, 60.0, 22000.0, 1.0);
         let raw_tts_ms = ((clarified.len() as u64) * 1000) / SAMPLE_RATE as u64;
 
-        // Match TTS1: use the natural gap before the next cue (leaving 60ms breathing room)
-        // before compressing speech or asking the video timeline for a freeze.
+        // Use the natural gap before the next cue, while keeping all cue starts on source time.
         let next_cue_start = dialogue_cues
             .get(cue_index + 1)
             .map(|next| next.start_ms.saturating_sub(60));
         let available_end_ms = next_cue_start
             .filter(|&next_start| next_start > cue.start_ms)
             .map_or(cue.end_ms, |next_start| cue.end_ms.max(next_start));
-        let (aligned_start, aligned_end, speed, freeze_ms) = plan_cue_alignment(
-            cue.start_ms,
-            available_end_ms,
-            raw_tts_ms,
-            cumulative_freeze_ms,
-        );
+        let (aligned_start, aligned_end, speed, overrun_ms) =
+            plan_cue_alignment(cue.start_ms, available_end_ms, raw_tts_ms);
 
         let final_f32 = if (speed - 1.0).abs() > 0.01 {
             let target_len = ((clarified.len() as f64) / speed).round().max(1.0) as usize;
@@ -216,28 +213,22 @@ pub fn synthesize_aligned_dub(
         } else {
             clarified
         };
-        let cue_i16 = f32_to_i16_pcm(&final_f32);
-
-        if freeze_ms > 0 {
-            freeze_segments.push(VideoFreezeSegment {
-                at_original_ms: cue.end_ms,
-                freeze_ms,
-            });
-            cumulative_freeze_ms += freeze_ms;
+        if overrun_ms > 0 {
+            tracing::warn!(
+                "[TTS] Cue {} exceeds its source-time slot by {}ms at the {:.2}x speed cap; keeping video at 1x",
+                cue.id,
+                overrun_ms,
+                speed
+            );
         }
 
         let start_sample = ((aligned_start as usize) * SAMPLE_RATE) / 1000;
-        let required_len = start_sample + cue_i16.len();
-        if timeline_pcm.len() < required_len {
-            timeline_pcm.resize(required_len, 0);
-        }
-        for (i, &s) in cue_i16.iter().enumerate() {
-            timeline_pcm[start_sample + i] = timeline_pcm[start_sample + i].saturating_add(s);
-        }
+        mix_tts_samples_at(&mut timeline_samples, start_sample, &final_f32)
+            .with_context(|| format!("Failed to mix TTS samples for cue {}", cue.id))?;
 
         let _ = writeln!(
             log_buf,
-            "CUE[{}] orig={}..{}ms aligned={}..{}ms raw_tts={}ms speed={:.2}x freeze=+{}ms | {}",
+            "CUE[{}] orig={}..{}ms aligned={}..{}ms raw_tts={}ms speed={:.2}x overrun={}ms | {}",
             cue.id,
             cue.start_ms,
             cue.end_ms,
@@ -245,9 +236,17 @@ pub fn synthesize_aligned_dub(
             aligned_end,
             raw_tts_ms,
             speed,
-            freeze_ms,
+            overrun_ms,
             clean_text
         );
+        let speech_end_sample = start_sample.saturating_add(final_f32.len());
+        if speech_end_sample > total_video_ms as usize * SAMPLE_RATE / 1000 {
+            let _ = writeln!(
+                log_buf,
+                "WARNING CUE[{}] extends beyond the source video; the audio tail is preserved and the video timeline remains unchanged",
+                cue.id
+            );
+        }
         debug_entries.push(TtsCueDebugEntry {
             cue_id: cue.id,
             original_start_ms: cue.start_ms,
@@ -256,20 +255,17 @@ pub fn synthesize_aligned_dub(
             aligned_end_ms: aligned_end,
             raw_tts_ms,
             speed_applied: speed,
-            freeze_added_ms: freeze_ms,
+            freeze_added_ms: 0,
+            overrun_ms,
             text: clean_text,
         });
     }
 
-    // Pad tail to match full stretched video length
-    let total_target_ms = total_video_ms + cumulative_freeze_ms;
-    let total_samples = ((total_target_ms as usize) * SAMPLE_RATE) / 1000;
-    if timeline_pcm.len() < total_samples {
-        timeline_pcm.resize(total_samples, 0);
-    }
+    let total_samples = ((total_video_ms as u128 * SAMPLE_RATE as u128) / 1000) as usize;
+    timeline_samples.resize(timeline_samples.len().max(total_samples), 0.0);
 
     let align_aac_path = tts_tmp_dir.join("align.aac");
-    encode_pcm_pipe_to_aac(&timeline_pcm, &align_aac_path)?;
+    encode_f32_pcm_pipe_to_aac(&timeline_samples, &align_aac_path)?;
 
     let manifest_path = batch_dir.join("dub_manifest.json");
     std::fs::write(
@@ -292,7 +288,7 @@ pub fn synthesize_aligned_dub(
     })
 }
 
-fn encode_pcm_pipe_to_aac(samples: &[i16], out_aac: &Path) -> Result<()> {
+fn encode_f32_pcm_pipe_to_aac(samples: &[f32], out_aac: &Path) -> Result<()> {
     let mut child = Command::new("ffmpeg")
         .args([
             "-y", "-v", "error", "-f", "s16le", "-ar", "48000", "-ac", "1", "-i", "pipe:0", "-c:a",
@@ -309,11 +305,14 @@ fn encode_pcm_pipe_to_aac(samples: &[i16], out_aac: &Path) -> Result<()> {
             .stdin
             .take()
             .context("Failed to open ffmpeg stdin for PCM pipe")?;
-        let mut raw_bytes = Vec::with_capacity(samples.len() * 2);
-        for &s in samples {
-            raw_bytes.extend_from_slice(&s.to_le_bytes());
+        for chunk in samples.chunks(8192) {
+            let pcm = f32_to_i16_pcm(chunk);
+            let mut raw_bytes = Vec::with_capacity(pcm.len() * 2);
+            for sample in pcm {
+                raw_bytes.extend_from_slice(&sample.to_le_bytes());
+            }
+            stdin.write_all(&raw_bytes)?;
         }
-        stdin.write_all(&raw_bytes)?;
     }
 
     let output = child.wait_with_output()?;
@@ -380,25 +379,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_plan_cue_alignment_caps_speed_at_1_3x_and_freezes_video() {
-        // Fits at 1.0x
-        let (s, e, sp, f) = plan_cue_alignment(1000, 3000, 1800, 0);
-        assert_eq!((s, e, f), (1000, 3000, 0));
+    fn plan_keeps_source_timeline_and_caps_speed_at_1_5x() {
+        let (s, e, sp, overrun) = plan_cue_alignment(1000, 3000, 1800);
+        assert_eq!((s, e, overrun), (1000, 2800, 0));
         assert!((sp - 1.0).abs() < 1e-6);
 
-        // Fits at 1.25x (<= 1.3x) -> no freeze
-        let (_, _, sp2, f2) = plan_cue_alignment(1000, 3000, 2500, 0);
-        assert_eq!(f2, 0);
+        let (_, e2, sp2, overrun2) = plan_cue_alignment(1000, 3000, 2500);
+        assert_eq!((e2, overrun2), (3000, 0));
         assert!((sp2 - 1.25).abs() < 1e-6);
 
-        // Natural silence before the next cue can be passed as a wider slot, reducing compression.
-        let (_, _, sp_gap, f_gap) = plan_cue_alignment(1000, 2940, 2500, 0);
-        assert_eq!(f_gap, 0);
+        let (_, e_gap, sp_gap, overrun_gap) = plan_cue_alignment(1000, 2940, 2500);
+        assert_eq!((e_gap, overrun_gap), (2940, 0));
         assert!((sp_gap - (2500.0 / 1940.0)).abs() < 1e-6);
 
-        // 3900ms in 2000ms slot -> capped at 1.3x (3000ms) -> 1000ms video freeze!
-        let (s3, e3, sp3, f3) = plan_cue_alignment(1000, 3000, 3900, 0);
-        assert_eq!((s3, e3, f3), (1000, 4000, 1000));
-        assert!((sp3 - 1.3).abs() < 1e-6);
+        let (s3, e3, sp3, overrun3) = plan_cue_alignment(1000, 3000, 3900);
+        assert_eq!((s3, e3, overrun3), (1000, 3600, 600));
+        assert!((sp3 - 1.5).abs() < 1e-6);
+
+        let (overlap_start, _, _, _) = plan_cue_alignment(1500, 2500, 1000);
+        assert_eq!(overlap_start, 1500);
+    }
+
+    #[test]
+    fn overlapping_tts_cues_accumulate_in_float_space() {
+        let mut timeline = Vec::new();
+        mix_tts_samples_at(&mut timeline, 0, &[0.75, 0.5]).unwrap();
+        mix_tts_samples_at(&mut timeline, 1, &[0.75, 0.25]).unwrap();
+
+        assert_eq!(timeline, vec![0.75, 1.25, 0.25]);
     }
 }

@@ -1,4 +1,4 @@
-//! Video & original-audio freeze-frame stretching when Vietnamese TTS exceeds 1.3x speed.
+//! Video & original-audio stretching for caller-supplied timeline extensions.
 
 use anyhow::{Context, Result};
 use core_tts::VideoFreezeSegment;

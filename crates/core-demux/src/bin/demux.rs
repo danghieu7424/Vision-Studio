@@ -274,13 +274,16 @@ fn run(args: Args) -> Result<()> {
 
     let expected_ms = background.duration_ms() + freezes.iter().map(|f| f.freeze_ms).sum::<u64>();
     if let Some(d) = &dub {
-        let diff = d.duration_ms().abs_diff(expected_ms);
-        if diff > 500 {
+        let dub_duration_ms = d.duration_ms();
+        if dub_duration_ms > expected_ms.saturating_add(500) {
             tracing::warn!(
-                "[Demux] Độ dài thuyết minh {}ms lệch {:?}ms so với timeline freeze ({}ms)",
-                d.duration_ms(),
-                diff,
-                expected_ms
+                "[Demux] Thuyết minh vượt timeline video {}ms; giữ video 1x và không cắt đuôi audio",
+                dub_duration_ms - expected_ms,
+            );
+        } else if dub_duration_ms.saturating_add(500) < expected_ms {
+            tracing::warn!(
+                "[Demux] Thuyết minh ngắn hơn timeline video {}ms",
+                expected_ms - dub_duration_ms,
             );
         }
     }
@@ -331,19 +334,8 @@ fn mux_preview(video: &Path, mix_wav: &Path, output: &Path) -> Result<()> {
         .arg("-i")
         .arg(mix_wav)
         .args([
-            "-map",
-            "0:v:0",
-            "-map",
-            "1:a:0",
-            "-c:v",
-            "copy",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
-            "-ar",
+            "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar",
             "48000",
-            "-shortest",
         ])
         .arg(output)
         .output()

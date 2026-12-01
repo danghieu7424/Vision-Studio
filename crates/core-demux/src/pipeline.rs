@@ -86,12 +86,12 @@ pub fn ensure_audio_stems(
 
 /// Build the 3-stream dub mix (`dub + vocals × 0.15 + background × 1.2`, ducking + limiter).
 ///
-/// `tmp_dir` is the `<input_dir>/.tmp_<stem>` work directory, `freezes` the TTS freeze points
-/// (already added to `align_aac`'s timeline). Existing demux/stem artifacts are reused unless
+/// `tmp_dir` is the `<input_dir>/.tmp_<stem>` work directory, `freezes` the explicit video
+/// extensions already present in `align_aac`'s timeline. Existing demux/stem artifacts are reused unless
 /// `force_stems` is set; the mix itself is always re-rendered and re-encoded.
 ///
-/// The mix AAC is hard-trimmed to the same duration as the freeze-stretched video so that
-/// switching between "Âm thanh gốc" and "Thuyết minh" in the MKV never desyncs.
+/// The mix AAC is at least as long as the source video and keeps any TTS overrun rather than
+/// silently trimming the end of a spoken cue.
 #[allow(clippy::too_many_arguments)]
 pub fn build_dub_mix(
     video: &Path,
@@ -112,7 +112,7 @@ pub fn build_dub_mix(
     let vocals = read_wav_stereo(&vocals_path)?;
     let background = read_wav_stereo(&background_path)?;
 
-    // 4. Decode the dub (already padded to the frozen timeline by core-tts).
+    // 4. Decode the dub (already aligned to source timestamps by core-tts).
     let dub = match align_aac {
         Some(path) if path.exists() => {
             tracing::info!("[Mix] Giải mã thuyết minh: {}", path.display());
@@ -134,13 +134,13 @@ pub fn build_dub_mix(
     )
     .context("Không ghi được mix_stats.json")?;
 
-    // Compute exact stretched video duration so the AAC track matches the video track
-    // in the MKV — switching between "Âm thanh gốc" and "Thuyết minh" will not desync.
+    // Keep the full mix duration so an overlong final TTS cue is not silently truncated.
     let total_freeze_ms: u64 = crate::mix::normalize_freezes(freezes)
         .iter()
         .map(|f| f.freeze_ms)
         .sum();
-    let target_duration_sec = (original_video_duration_ms + total_freeze_ms) as f64 / 1000.0;
+    let target_duration_ms = (original_video_duration_ms + total_freeze_ms).max(mix.duration_ms());
+    let target_duration_sec = target_duration_ms as f64 / 1000.0;
 
     let mix_aac = audio_dir.join("mix.aac");
     encode_aac_pipe(&mix, &mix_aac, 192, Some(target_duration_sec))?;
