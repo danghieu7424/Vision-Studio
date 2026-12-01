@@ -1,4 +1,6 @@
-//! VisionSub Studio Desktop App: Local Axum Web Server + CLI pipeline runner.
+//! VisionSub Studio: terminal pipeline runner with optional local web UI.
+
+mod terminal_ui;
 
 use axum::{
     Json, Router,
@@ -22,7 +24,10 @@ use core_perception::{
         caption_filter::{RecurrenceSettings, find_recurrent_text_candidates},
         export_raw_vtt, extract_ocr_separated, merge_ocr_and_asr_cues,
     },
-    sherpa::transcribe_wav_with_sherpa,
+    sherpa::{
+        SherpaWindowResult, build_sherpa_ocr_windows, transcribe_wav_windows_with_sherpa,
+        transcribe_wav_with_sherpa,
+    },
     transcribe_wav_with_whisper,
 };
 use core_qa::export_vi_vtt;
@@ -39,7 +44,7 @@ use std::{
     hash::{Hash, Hasher},
     net::SocketAddr,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, mpsc::Sender},
 };
 use tokio::net::TcpListener;
 
@@ -77,15 +82,32 @@ struct TranslateJobResponse {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
-        )
-        .init();
-
     let args: Vec<String> = std::env::args().collect();
+    if args
+        .iter()
+        .any(|arg| matches!(arg.as_str(), "--help" | "-h"))
+    {
+        println!(
+            "VisionSub Studio\n\n\
+             Usage: vss [--config FILE] [--input VIDEO_OR_DIR] [--output DIR] [options]\n\
+             Default: open the TUI and process the configured input\n\
+             --cli   run without the TUI\n\
+             --web   open the legacy local web interface\n\
+             --ocr-window-sherpa  enable OCR-timed Sherpa cross-check\n\
+             --ocr-window-padding-ms N  set the OCR audio-window padding\n\
+             --help  show this help"
+        );
+        return Ok(());
+    }
+
     if args.iter().any(|a| a == "--cli") {
-        return run_cli_mode(&args[1..]).await;
+        init_console_tracing()?;
+        return run_cli_mode(&args[1..], None).await;
+    }
+    if args.iter().any(|arg| arg == "--web") {
+        init_console_tracing()?;
+    } else {
+        return terminal_ui::run_tui_mode(args[1..].to_vec()).await;
     }
 
     let exe_dir = std::env::current_exe()?
@@ -121,6 +143,16 @@ async fn main() -> anyhow::Result<()> {
     }
 
     axum::serve(listener, app).await?;
+    Ok(())
+}
+
+fn init_console_tracing() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+        )
+        .try_init()
+        .map_err(|error| anyhow::anyhow!("Could not initialize console logging: {error}"))?;
     Ok(())
 }
 
@@ -174,6 +206,8 @@ struct AsrSectionConfig {
     whisper_enabled: Option<bool>,
     sherpa_enabled: Option<bool>,
     sherpa_language: Option<String>,
+    ocr_window_sherpa_enabled: Option<bool>,
+    ocr_window_padding_ms: Option<u64>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -278,6 +312,9 @@ struct PipelineOptions {
     whisper_enabled: bool,
     sherpa_enabled: bool,
     sherpa_language: Option<String>,
+    ocr_window_sherpa_enabled: bool,
+    ocr_window_padding_ms: u64,
+    progress_tx: Option<Sender<PipelineProgress>>,
     tts_enabled: bool,
     tts_voice: String,
     tts_threads: usize,
@@ -290,6 +327,31 @@ struct PipelineOptions {
     force_vlm: bool,
     force_tts: bool,
     force_mux: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PipelineProgress {
+    pub(crate) stage: String,
+    pub(crate) current: usize,
+    pub(crate) total: usize,
+    pub(crate) detail: String,
+}
+
+fn report_pipeline_progress(
+    opts: &PipelineOptions,
+    stage: impl Into<String>,
+    current: usize,
+    total: usize,
+    detail: impl Into<String>,
+) {
+    if let Some(tx) = &opts.progress_tx {
+        let _ = tx.send(PipelineProgress {
+            stage: stage.into(),
+            current,
+            total: total.max(1),
+            detail: detail.into(),
+        });
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -356,6 +418,9 @@ impl Default for PipelineOptions {
             whisper_enabled: false,
             sherpa_enabled: true,
             sherpa_language: None,
+            ocr_window_sherpa_enabled: false,
+            ocr_window_padding_ms: 300,
+            progress_tx: None,
             tts_enabled: true,
             tts_voice: "Trúc Ly".to_string(),
             tts_threads: 4,
@@ -436,7 +501,10 @@ fn parse_backend_kind(s: &str) -> BackendKind {
     }
 }
 
-async fn run_cli_mode(args: &[String]) -> anyhow::Result<()> {
+pub(crate) async fn run_cli_mode(
+    args: &[String],
+    progress_tx: Option<Sender<PipelineProgress>>,
+) -> anyhow::Result<()> {
     let mut config_path = PathBuf::from("config.toml");
     for idx in 0..args.len() {
         if (args[idx] == "--config" || args[idx] == "-c") && idx + 1 < args.len() {
@@ -508,6 +576,9 @@ async fn run_cli_mode(args: &[String]) -> anyhow::Result<()> {
         whisper_enabled: cfg.asr.whisper_enabled.unwrap_or(false),
         sherpa_enabled: cfg.asr.sherpa_enabled.unwrap_or(true),
         sherpa_language: cfg.asr.sherpa_language.clone(),
+        ocr_window_sherpa_enabled: cfg.asr.ocr_window_sherpa_enabled.unwrap_or(false),
+        ocr_window_padding_ms: cfg.asr.ocr_window_padding_ms.unwrap_or(300),
+        progress_tx,
         tts_enabled: cfg.tts.enabled,
         tts_voice: cfg.tts.voice,
         tts_threads: cfg.tts.threads,
@@ -568,6 +639,23 @@ async fn run_cli_mode(args: &[String]) -> anyhow::Result<()> {
                 })?;
                 i += 2;
             }
+            "--ocr-window-sherpa" => {
+                opts.ocr_window_sherpa_enabled = true;
+                i += 1;
+            }
+            "--no-ocr-window-sherpa" => {
+                opts.ocr_window_sherpa_enabled = false;
+                i += 1;
+            }
+            "--ocr-window-padding-ms" if i + 1 < args.len() => {
+                opts.ocr_window_padding_ms = args[i + 1].parse().map_err(|_| {
+                    anyhow::anyhow!("Invalid --ocr-window-padding-ms (expected milliseconds)")
+                })?;
+                i += 2;
+            }
+            "--ocr-window-padding-ms" => {
+                anyhow::bail!("Missing value for --ocr-window-padding-ms");
+            }
             "--no-tts" => {
                 opts.tts_enabled = false;
                 i += 1;
@@ -582,6 +670,10 @@ async fn run_cli_mode(args: &[String]) -> anyhow::Result<()> {
             }
             _ => i += 1,
         }
+    }
+
+    if opts.ocr_window_sherpa_enabled && !opts.sherpa_enabled {
+        anyhow::bail!("[asr].ocr_window_sherpa_enabled requires [asr].sherpa_enabled = true");
     }
 
     let input = input_path.ok_or_else(|| {
@@ -606,7 +698,15 @@ async fn run_cli_mode(args: &[String]) -> anyhow::Result<()> {
 
     let genre = load_genre_profile(&genre_id)?;
     let graph = DirectedRelationshipGraph::new();
-    for video in videos {
+    let total_videos = videos.len();
+    for (index, video) in videos.into_iter().enumerate() {
+        report_pipeline_progress(
+            &opts,
+            "Video",
+            index,
+            total_videos,
+            video.display().to_string(),
+        );
         let (out_path, cues) =
             process_video_pipeline(&video, &output_dir, &genre, &graph, &opts).await?;
         tracing::info!(
@@ -614,6 +714,13 @@ async fn run_cli_mode(args: &[String]) -> anyhow::Result<()> {
             video.display(),
             cues.len(),
             out_path.display()
+        );
+        report_pipeline_progress(
+            &opts,
+            "Video",
+            index + 1,
+            total_videos,
+            format!("Hoàn tất {}", video.display()),
         );
     }
     Ok(())
@@ -1174,6 +1281,7 @@ fn build_asr_ocr_crosscheck(
     ocr: &[RawSubtitleCue],
     whisper: &[RawSubtitleCue],
     sherpa: &[RawSubtitleCue],
+    sherpa_ocr_windows: &[SherpaWindowResult],
 ) -> Vec<serde_json::Value> {
     ocr.iter()
         .map(|cue| {
@@ -1197,6 +1305,41 @@ fn build_asr_ocr_crosscheck(
                         })
                     })
             };
+            let window_evidence: Vec<serde_json::Value> = sherpa_ocr_windows
+                .iter()
+                .filter(|result| result.window.cue_ids.contains(&cue.id))
+                .map(|result| {
+                    let spans: Vec<serde_json::Value> = result
+                        .cues
+                        .iter()
+                        .filter_map(|candidate| {
+                            let overlap = overlap_ms(
+                                cue.start_ms,
+                                cue.end_ms,
+                                candidate.start_ms,
+                                candidate.end_ms,
+                            );
+                            (overlap > 0).then(|| {
+                                serde_json::json!({
+                                    "text": candidate.raw_text,
+                                    "start_ms": candidate.start_ms,
+                                    "end_ms": candidate.end_ms,
+                                    "overlap_ms": overlap,
+                                    "text_overlap_ratio": text_overlap_ratio(
+                                        &cue.raw_text,
+                                        &candidate.raw_text,
+                                    ),
+                                })
+                            })
+                        })
+                        .collect();
+                    serde_json::json!({
+                        "window_start_ms": result.window.start_ms,
+                        "window_end_ms": result.window.end_ms,
+                        "asr_spans_overlapping_cue": spans,
+                    })
+                })
+                .collect();
             serde_json::json!({
                 "ocr_cue_id": cue.id,
                 "start_ms": cue.start_ms,
@@ -1204,9 +1347,48 @@ fn build_asr_ocr_crosscheck(
                 "ocr_text": cue.raw_text,
                 "whisper": best(whisper),
                 "sherpa": best(sherpa),
+                "sherpa_ocr_window": window_evidence,
             })
         })
         .collect()
+}
+
+fn sherpa_ocr_window_cache_path(
+    asr_dir: &Path,
+    wav_path: &Path,
+    ocr_cues: &[RawSubtitleCue],
+    language: Option<&str>,
+    padding_ms: u64,
+) -> anyhow::Result<PathBuf> {
+    let dialogue_cues: Vec<(usize, u64, u64, &str)> = ocr_cues
+        .iter()
+        .filter(|cue| cue.vtt_settings.as_deref() == Some("line:90%"))
+        .map(|cue| (cue.id, cue.start_ms, cue.end_ms, cue.raw_text.as_str()))
+        .collect();
+    let metadata = wav_path.metadata()?;
+    let modified_ns = metadata
+        .modified()?
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_nanos();
+    let cache_signature = serde_json::to_vec(&(
+        1_u32,
+        metadata.len(),
+        modified_ns,
+        language,
+        padding_ms,
+        dialogue_cues,
+    ))?;
+    let mut hasher = DefaultHasher::new();
+    cache_signature.hash(&mut hasher);
+    let language_key = language
+        .unwrap_or("auto")
+        .chars()
+        .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '-' })
+        .collect::<String>();
+    Ok(asr_dir.join(format!(
+        "sherpa_ocr_window_{language_key}_{:016x}.json",
+        hasher.finish()
+    )))
 }
 
 async fn process_video_pipeline(
@@ -1230,6 +1412,13 @@ async fn process_video_pipeline(
     std::fs::create_dir_all(&ocr_dir)?;
     std::fs::create_dir_all(&vlm_dir)?;
 
+    report_pipeline_progress(
+        opts,
+        "Chuẩn bị video",
+        0,
+        1,
+        video_path.display().to_string(),
+    );
     let duration_ms = probe_duration_ms(video_path)?;
     tracing::info!("Video '{}' duration: {} ms", stem, duration_ms);
 
@@ -1251,6 +1440,7 @@ async fn process_video_pipeline(
             extract_audio_16khz_mono(&denoised_vocals_path, &wav_path)?;
         }
     }
+    report_pipeline_progress(opts, "Chuẩn bị video", 1, 1, "Đã sẵn sàng media và vocal");
     let whisper_model = models_dir.join("ASR").join("ggml-small.bin");
     let sherpa_model_dir = models_dir.join("ASR");
     let ocr_model_dir = models_dir.join("OCR");
@@ -1273,6 +1463,7 @@ async fn process_video_pipeline(
     let merged_cache = tmp_dir.join("merged_cues.json");
     let caption_report_path = ocr_dir.join("caption_filter_report.json");
 
+    report_pipeline_progress(opts, "OCR", 0, 1, "Đọc hoặc trích xuất cue OCR");
     let ocr_cues = if ocr_cache.exists() && !opts.force_ocr {
         let txt = std::fs::read_to_string(&ocr_cache)?;
         serde_json::from_str(&txt)?
@@ -1299,7 +1490,9 @@ async fn process_video_pipeline(
         std::fs::write(&ocr_cache, serde_json::to_string_pretty(&cues)?)?;
         cues
     };
+    report_pipeline_progress(opts, "OCR", 1, 1, format!("{} cue OCR", ocr_cues.len()));
 
+    report_pipeline_progress(opts, "Whisper ASR", 0, 1, "Đối chiếu vocal nếu được bật");
     let whisper_cues = if !opts.whisper_enabled {
         tracing::info!(
             "Whisper ASR disabled by [asr].whisper_enabled; keeping OCR timestamps authoritative"
@@ -1325,7 +1518,81 @@ async fn process_video_pipeline(
         std::fs::write(&whisper_cache, serde_json::to_string_pretty(&cues)?)?;
         cues
     };
+    report_pipeline_progress(
+        opts,
+        "Whisper ASR",
+        1,
+        1,
+        format!("{} span", whisper_cues.len()),
+    );
 
+    report_pipeline_progress(
+        opts,
+        "Sherpa theo OCR",
+        0,
+        1,
+        "Đối chiếu cục bộ các cue thoại OCR",
+    );
+    let sherpa_ocr_windows = if opts.ocr_window_sherpa_enabled {
+        let windows = build_sherpa_ocr_windows(&ocr_cues, duration_ms, opts.ocr_window_padding_ms);
+        let cache_path = sherpa_ocr_window_cache_path(
+            &asr_dir,
+            &wav_path,
+            &ocr_cues,
+            opts.sherpa_language.as_deref(),
+            opts.ocr_window_padding_ms,
+        )?;
+        let results = if cache_path.exists() && !opts.force_asr {
+            serde_json::from_slice(&std::fs::read(&cache_path)?)?
+        } else {
+            tracing::info!(
+                "Running OCR-window Sherpa on {} merged dialogue window(s), padding={}ms",
+                windows.len(),
+                opts.ocr_window_padding_ms
+            );
+            let results = transcribe_wav_windows_with_sherpa(
+                &wav_path,
+                &sherpa_model_dir,
+                opts.sherpa_language.as_deref(),
+                &windows,
+            )?;
+            std::fs::write(&cache_path, serde_json::to_vec_pretty(&results)?)?;
+            results
+        };
+        let mut asr_cues = results
+            .iter()
+            .flat_map(|result: &SherpaWindowResult| result.cues.iter().cloned())
+            .collect::<Vec<_>>();
+        for (index, cue) in asr_cues.iter_mut().enumerate() {
+            cue.id = index + 1;
+        }
+        std::fs::write(
+            asr_dir.join("sherpa_ocr_windowed.vtt"),
+            export_raw_vtt(&asr_cues),
+        )?;
+        std::fs::write(
+            asr_dir.join("sherpa_ocr_windows.json"),
+            serde_json::to_vec_pretty(&results)?,
+        )?;
+        results
+    } else {
+        Vec::new()
+    };
+    report_pipeline_progress(
+        opts,
+        "Sherpa theo OCR",
+        1,
+        1,
+        format!("{} cửa sổ OCR", sherpa_ocr_windows.len()),
+    );
+
+    report_pipeline_progress(
+        opts,
+        "Sherpa VAD",
+        0,
+        1,
+        "Đối chiếu lượt hai trên các đoạn VAD toàn vocal",
+    );
     let sherpa_cues = if opts.sherpa_enabled {
         if sherpa_cache.exists() && !opts.force_asr {
             let txt = std::fs::read_to_string(&sherpa_cache)?;
@@ -1353,18 +1620,33 @@ async fn process_video_pipeline(
     } else {
         Vec::new()
     };
+    report_pipeline_progress(
+        opts,
+        "Sherpa VAD",
+        1,
+        1,
+        format!("{} span", sherpa_cues.len()),
+    );
 
     let asr_evidence_cues: Vec<RawSubtitleCue> = whisper_cues
         .iter()
         .chain(sherpa_cues.iter())
         .cloned()
         .collect();
-    let crosscheck = build_asr_ocr_crosscheck(&ocr_cues, &whisper_cues, &sherpa_cues);
+    let crosscheck =
+        build_asr_ocr_crosscheck(&ocr_cues, &whisper_cues, &sherpa_cues, &sherpa_ocr_windows);
     std::fs::write(
         asr_dir.join("asr_ocr_crosscheck.json"),
         serde_json::to_string_pretty(&crosscheck)?,
     )?;
 
+    report_pipeline_progress(
+        opts,
+        "Lọc caption",
+        0,
+        1,
+        "Phân loại overlay bằng chứng hình ảnh",
+    );
     let (filtered_ocr_cues, filter_report) = classify_recurrent_ocr_cues(
         backend.as_ref(),
         video_path,
@@ -1390,6 +1672,13 @@ async fn process_video_pipeline(
         filter_report.candidates.len(),
         filter_report.removed_cue_ids.len()
     );
+    report_pipeline_progress(
+        opts,
+        "Lọc caption",
+        1,
+        1,
+        format!("{} ứng viên đã xem", filter_report.candidates.len()),
+    );
 
     let raw_cues = merge_ocr_and_asr_cues(filtered_ocr_cues, whisper_cues);
     std::fs::write(&merged_cache, serde_json::to_string_pretty(&raw_cues)?)?;
@@ -1407,7 +1696,15 @@ async fn process_video_pipeline(
     let mut all_final = Vec::new();
     orchestrator.run_phase2(&vlm_model_name, |_| Ok(()))?;
 
-    for scene in &scenes {
+    let total_scenes = scenes.len().max(1);
+    report_pipeline_progress(
+        opts,
+        "Dịch cảnh",
+        0,
+        total_scenes,
+        format!("{} cảnh cần xử lý", scenes.len()),
+    );
+    for (scene_index, scene) in scenes.iter().enumerate() {
         let ckpt_path = vlm_dir.join(format!("scene_{:03}.json", scene.scene_index));
         let signature_path = vlm_dir.join(format!("scene_{:03}.signature", scene.scene_index));
         let signature_bytes = serde_json::to_vec(&(&scene.cues, backend.name(), &vlm_model_name))?;
@@ -1428,6 +1725,13 @@ async fn process_video_pipeline(
                 cached.len()
             );
             all_final.extend(cached);
+            report_pipeline_progress(
+                opts,
+                "Dịch cảnh",
+                scene_index + 1,
+                total_scenes,
+                format!("Đã dùng cache cảnh {}", scene.scene_index),
+            );
             continue;
         }
 
@@ -1443,6 +1747,16 @@ async fn process_video_pipeline(
         std::fs::write(&ckpt_path, serde_json::to_string_pretty(&translated)?)?;
         std::fs::write(&signature_path, scene_signature)?;
         all_final.extend(translated);
+        report_pipeline_progress(
+            opts,
+            "Dịch cảnh",
+            scene_index + 1,
+            total_scenes,
+            format!("Hoàn tất cảnh {}", scene.scene_index),
+        );
+    }
+    if scenes.is_empty() {
+        report_pipeline_progress(opts, "Dịch cảnh", 1, 1, "Không có cảnh cần dịch");
     }
 
     let tmp_vi_vtt = tmp_dir.join(format!("{}.vi.vtt", stem));
@@ -1455,6 +1769,7 @@ async fn process_video_pipeline(
     let mut freezes = Vec::new();
 
     if opts.tts_enabled {
+        report_pipeline_progress(opts, "TTS", 0, 1, "Đang tạo hoặc nạp audio lồng tiếng");
         let tts_model_dir = models_dir.join("TTS");
         let align_aac = tts_dir.join("align.aac");
         let freezes_cache = tts_dir.join("freezes.json");
@@ -1501,12 +1816,14 @@ async fn process_video_pipeline(
             final_zh_cues = dub_out.shifted_zh_cues;
             align_aac_opt = Some(dub_out.align_aac_path);
         }
+        report_pipeline_progress(opts, "TTS", 1, 1, "Hoàn tất audio lồng tiếng");
     }
 
     std::fs::write(&tmp_vi_vtt, export_vi_vtt(&final_cues, 42))?;
     std::fs::write(&tmp_zh_vtt, export_raw_vtt(&final_zh_cues))?;
 
     if opts.mux_enabled {
+        report_pipeline_progress(opts, "Mux", 0, 1, "Đóng gói MKV");
         let output_mkv = output_dir.join(format!("{}.mkv", stem));
         let mux_tmp_dir = tmp_dir.join("Muxing");
         // Chỉ tái dùng .mkv cũ khi nó được mux với đúng cấu hình [mix] hiện tại.
@@ -1545,11 +1862,13 @@ async fn process_video_pipeline(
         if !opts.only_mkv_in_output {
             std::fs::copy(&tmp_vi_vtt, output_dir.join(format!("{}.vi.vtt", stem)))?;
         }
+        report_pipeline_progress(opts, "Mux", 1, 1, output_mkv.display().to_string());
         return Ok((output_mkv, final_cues));
     }
 
     let vtt_out = output_dir.join(format!("{}.vi.vtt", stem));
     std::fs::copy(&tmp_vi_vtt, &vtt_out)?;
+    report_pipeline_progress(opts, "Xuất phụ đề", 1, 1, vtt_out.display().to_string());
     Ok((vtt_out, final_cues))
 }
 
@@ -1805,6 +2124,7 @@ async fn serve_embedded_ui(uri: Uri) -> Response {
 #[cfg(test)]
 mod asr_evidence_tests {
     use super::*;
+    use core_perception::sherpa::SherpaAudioWindow;
     use core_types::SpeechMode;
 
     fn cue(id: usize, start_ms: u64, text: &str) -> RawSubtitleCue {
@@ -1842,7 +2162,37 @@ mod asr_evidence_tests {
 
     #[test]
     fn whisper_is_disabled_by_default() {
-        assert!(!PipelineOptions::default().whisper_enabled);
+        let opts = PipelineOptions::default();
+        assert!(!opts.whisper_enabled);
+        assert!(!opts.ocr_window_sherpa_enabled);
+    }
+
+    #[test]
+    fn crosscheck_maps_ocr_window_sherpa_only_to_its_dialogue_cues() {
+        let dialogue = cue(1, 1_000, "你好吗");
+        let mut caption = cue(2, 1_000, "Original@Studio");
+        caption.vtt_settings = Some("line:20%".to_string());
+        let window_results = vec![SherpaWindowResult {
+            window: SherpaAudioWindow {
+                cue_ids: vec![1],
+                start_ms: 700,
+                end_ms: 1_800,
+            },
+            cues: vec![cue(1, 1_000, "你好吗")],
+        }];
+
+        let report = build_asr_ocr_crosscheck(
+            &[dialogue.clone(), caption.clone()],
+            &[],
+            &[],
+            &window_results,
+        );
+
+        assert_eq!(
+            report[0]["sherpa_ocr_window"][0]["asr_spans_overlapping_cue"][0]["text"],
+            "你好吗"
+        );
+        assert_eq!(report[1]["sherpa_ocr_window"].as_array().unwrap().len(), 0);
     }
 }
 

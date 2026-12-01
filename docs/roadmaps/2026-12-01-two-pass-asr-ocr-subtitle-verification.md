@@ -1,6 +1,6 @@
 # Kế hoạch đối chiếu subtitle OCR–Sherpa hai lượt
 
-> **Trạng thái:** Đề xuất, chưa triển khai và chưa đổi hành vi mặc định.
+> **Trạng thái:** Lượt OCR-window đã được triển khai opt-in; benchmark và quyết định bật mặc định còn chờ đánh giá.
 > **Phạm vi:** Dùng ASR trên vocal để bổ sung chứng cứ cho subtitle OCR, nhất là khi chữ bị watermark che. Không thay lõi OCR.
 
 ## Tôi hiểu ý tưởng như sau
@@ -18,7 +18,9 @@ OCR vẫn là nguồn chữ và timestamp hình ảnh. Sau khi có cue OCR và v
 - Sherpa SenseVoice đã chạy trên vocal sạch mono 16 kHz, chia theo energy VAD; kết quả được lưu riêng và chỉ làm chứng cứ.
 - Đã có báo cáo cross-check theo overlap thời gian và text overlap giữa cue OCR với Sherpa/Whisper.
 - ASR có thể được gắn làm evidence cho OCR; một số đường xử lý hiện có thể bổ sung cue ASR không khớp OCR. Bộ lọc caption cũng dùng ASR như chứng cứ bảo vệ dòng có vẻ là lời nói.
-- Chưa có lượt Sherpa được cắt riêng theo từng cửa sổ timestamp OCR, chưa có hợp nhất kết quả hai lượt theo quy tắc nhất quán, và chưa có benchmark cho đoạn bị watermark che.
+- Đã thêm lượt Sherpa theo cửa sổ của cue thoại OCR (`[asr].ocr_window_sherpa_enabled`, mặc định tắt); cửa sổ chồng lấn được gộp và timestamp trả về được quy đổi về timeline vocal.
+- Evidence lượt OCR-window được ghi riêng trong `ASR/sherpa_ocr_windows.json` và `ASR/asr_ocr_crosscheck.json`. Nó không được dùng để ghi đè cue OCR hay lọc caption/watermark.
+- Chưa có benchmark cho đoạn bị watermark che, chưa chốt quy tắc tự động sửa chữ và chưa có cơ sở bật lượt mới mặc định.
 
 Vì vậy đây là **mở rộng có mục tiêu trên pipeline hiện có**, không phải xây lại OCR/ASR từ đầu. Xem thêm [tổng quan pipeline](../pipeline-overview.md) và [đánh giá Sherpa/caption filter](../reviews/2026-11-29-sherpa-caption-filter-evaluate.md).
 
@@ -70,7 +72,7 @@ flowchart TD
 | Giai đoạn | Công việc | Điều kiện hoàn tất |
 |---|---|---|
 | 0. Bộ mẫu và baseline | Dùng đoạn mục tiêu `input/第126集｜《溟渡收尸人》_BV1te1XzfEgF.mp4` từ `02:25` đến `03:03` (145–183 giây), cùng các đoạn đối chứng: subtitle rõ, cue ngắn, lời nói không có OCR, không lời nói và caption/watermark. Ghi nhãn transcript tham chiếu và cue bị che; lưu kết quả OCR-only hiện tại. | Có mẫu đối chứng và nhãn được người duyệt; có baseline để so sánh, không lấy một đoạn làm kết luận tổng quát. |
-| 1. Lượt OCR-window ở chế độ thử | Tạo cửa sổ cho cue thoại OCR, padding/gộp chunk, chạy Sherpa, quy đổi timestamp về timeline gốc và lưu kết quả riêng. Chưa cho phép tự sửa cue. | Kiểm thử offset, cửa sổ rỗng/chồng lấn, tiếng nói sát biên; cue OCR gốc và dữ liệu caption không đổi. |
+| 1. Lượt OCR-window ở chế độ thử | **Đã triển khai opt-in:** tạo cửa sổ cho cue thoại OCR, padding/gộp chunk, chạy Sherpa, quy đổi timestamp về timeline gốc và lưu kết quả riêng. Chưa cho phép tự sửa cue. | Unit test kiểm tra lọc đúng `line:90%`, gộp/cắt cửa sổ và giữ cue OCR; cần đánh giá thêm tiếng nói sát biên trên mẫu tham chiếu. |
 | 2. Chuẩn hóa lượt VAD và căn chỉnh | Tái sử dụng lượt Sherpa-VAD toàn vocal hiện có; chuẩn hóa format evidence để ghép được lượt 1, lượt 2 và cue OCR bằng overlap thời gian + so khớp chữ. | Báo cáo thể hiện rõ mỗi cue khớp với span nào, độ overlap, text score và giới hạn timestamp; cue ASR ngoài OCR vẫn phân biệt nguồn. |
 | 3. Chính sách hợp nhất và duyệt | Gắn nhãn `agreement`, `partial_match`, `speech_but_text_mismatch`, `no_vad_overlap`, `asr_disagreement` hoặc `uncertain`. Tạo đề xuất phục hồi text chỉ khi có đủ bằng chứng; giữ bản OCR gốc và lý do. | Ca OCR bị watermark che được phát hiện/gợi ý mà không xóa nhầm cue rõ, caption, interjection ngắn hay cue không có ASR. |
 | 4. Đánh giá và quyết định bật | So sánh OCR-only, OCR + lượt 1, và OCR + lượt 1 + lượt 2 trên cùng bộ mẫu. Đo character error rate/word error phù hợp, tỷ lệ phục hồi đúng/sai, bỏ sót lời nói, sai căn thời gian, thời gian chạy và số lần gọi Sherpa. | Có kết quả trước/sau và phân tích lỗi; chỉ bật mặc định nếu đạt ngưỡng chấp nhận được chốt sau baseline. Nếu chưa đạt, giữ opt-in hoặc chỉ xuất báo cáo. |

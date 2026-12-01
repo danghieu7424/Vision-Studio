@@ -892,10 +892,10 @@ async fn serve_embedded_ui(uri: Uri) -> Response {
 
 - **Trên Windows (x86_64 MSVC + Vulkan):**
   `cargo build --release --package desktop-app --features vulkan`
-  $\rightarrow$ Xuất ra duy nhất 1 file `target/release/vision-sub-studio.exe`.
+  $\rightarrow$ Xuất ra binary `target/release/vss.exe`.
 - **Trên Linux (x86_64 GNU/Musl + Vulkan):**
   `cargo build --release --package desktop-app --features vulkan`
-  $\rightarrow$ Xuất ra duy nhất 1 file ELF `target/release/vision-sub-studio`.
+  $\rightarrow$ Xuất ra binary `target/release/vss`.
 
 3. **Đóng gói phân phối cho khách hàng:** Tạo bộ cài đặt (Inno Setup trên Windows hoặc AppImage trên Linux) đặt file thực thi kèm thư mục `models/` (chứa file `.gguf` của VLM, `.bin` của Whisper và `.onnx` của TalkNet/SCRFD).
 

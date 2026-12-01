@@ -2,8 +2,22 @@ use crate::segment_speech_energy_vad;
 use anyhow::{Context, Result, bail};
 use core_types::{RawSubtitleCue, SpeechMode};
 use hound::WavReader;
+use serde::{Deserialize, Serialize};
 use sherpa_onnx::{OfflineRecognizer, OfflineRecognizerConfig, OfflineSenseVoiceModelConfig};
 use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SherpaAudioWindow {
+    pub cue_ids: Vec<usize>,
+    pub start_ms: u64,
+    pub end_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SherpaWindowResult {
+    pub window: SherpaAudioWindow,
+    pub cues: Vec<RawSubtitleCue>,
+}
 
 /// Run SenseVoice on a denoised 16 kHz mono vocal track.
 /// One output span is kept per VAD segment; it is evidence only and is not merged into subtitles.
@@ -12,6 +26,118 @@ pub fn transcribe_wav_with_sherpa(
     model_dir: &Path,
     language: Option<&str>,
 ) -> Result<Vec<RawSubtitleCue>> {
+    let (sample_rate, samples) = read_vocal_samples(wav_path)?;
+    let segments = segment_speech_energy_vad(&samples, sample_rate);
+    if segments.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let recognizer = create_sense_voice_recognizer(model_dir, language)?;
+    decode_segments(&recognizer, sample_rate, segments, 0)
+}
+
+/// Build OCR-aligned windows from dialogue cues, extending and merging their audio ranges.
+pub fn build_sherpa_ocr_windows(
+    ocr_cues: &[RawSubtitleCue],
+    duration_ms: u64,
+    padding_ms: u64,
+) -> Vec<SherpaAudioWindow> {
+    let mut cues: Vec<&RawSubtitleCue> = ocr_cues
+        .iter()
+        .filter(|cue| {
+            cue.vtt_settings.as_deref() == Some("line:90%")
+                && cue.end_ms > cue.start_ms
+                && cue.start_ms < duration_ms
+        })
+        .collect();
+    cues.sort_by_key(|cue| (cue.start_ms, cue.end_ms, cue.id));
+
+    let mut windows: Vec<SherpaAudioWindow> = Vec::new();
+    for cue in cues {
+        let start_ms = cue.start_ms.saturating_sub(padding_ms);
+        let end_ms = cue.end_ms.saturating_add(padding_ms).min(duration_ms);
+        if end_ms <= start_ms {
+            continue;
+        }
+
+        match windows.last_mut() {
+            Some(previous) if start_ms <= previous.end_ms => {
+                previous.end_ms = previous.end_ms.max(end_ms);
+                if !previous.cue_ids.contains(&cue.id) {
+                    previous.cue_ids.push(cue.id);
+                }
+            }
+            _ => windows.push(SherpaAudioWindow {
+                cue_ids: vec![cue.id],
+                start_ms,
+                end_ms,
+            }),
+        }
+    }
+    windows
+}
+
+/// Run SenseVoice on OCR-aligned windows while retaining absolute vocal timestamps.
+pub fn transcribe_wav_windows_with_sherpa(
+    wav_path: &Path,
+    model_dir: &Path,
+    language: Option<&str>,
+    windows: &[SherpaAudioWindow],
+) -> Result<Vec<SherpaWindowResult>> {
+    if windows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (sample_rate, samples) = read_vocal_samples(wav_path)?;
+    let recognizer = create_sense_voice_recognizer(model_dir, language)?;
+    let sample_rate_u64 = u64::from(sample_rate);
+
+    windows
+        .iter()
+        .map(|window| {
+            if window.end_ms <= window.start_ms {
+                bail!(
+                    "Sherpa OCR window has invalid range {}..{} ms",
+                    window.start_ms,
+                    window.end_ms
+                );
+            }
+
+            let start_sample = window.start_ms.saturating_mul(sample_rate_u64) / 1000;
+            let end_sample = window.end_ms.saturating_mul(sample_rate_u64) / 1000;
+            let sample_count = samples.len() as u64;
+            if start_sample >= sample_count {
+                bail!(
+                    "Sherpa OCR window starts beyond vocal audio at {} ms",
+                    window.start_ms
+                );
+            }
+            if end_sample > sample_count {
+                tracing::warn!(
+                    "Sherpa OCR window ends at {} ms, after vocal audio; clipping to audio end",
+                    window.end_ms
+                );
+            }
+            let start_sample = start_sample as usize;
+            let end_sample = end_sample.min(sample_count) as usize;
+            if end_sample <= start_sample {
+                bail!(
+                    "Sherpa OCR window {}..{} ms contains no vocal samples",
+                    window.start_ms,
+                    window.end_ms
+                );
+            }
+            let window_samples = &samples[start_sample..end_sample];
+            let segments = segment_speech_energy_vad(window_samples, sample_rate);
+            let cues = decode_segments(&recognizer, sample_rate, segments, window.start_ms)?;
+            Ok(SherpaWindowResult {
+                window: window.clone(),
+                cues,
+            })
+        })
+        .collect()
+}
+
+fn read_vocal_samples(wav_path: &Path) -> Result<(u32, Vec<f32>)> {
     let mut reader = WavReader::open(wav_path)
         .with_context(|| format!("Không mở được vocal WAV: {}", wav_path.display()))?;
     let spec = reader.spec();
@@ -31,11 +157,13 @@ pub fn transcribe_wav_with_sherpa(
             .samples::<f32>()
             .collect::<std::result::Result<Vec<_>, _>>()?,
     };
-    let segments = segment_speech_energy_vad(&samples, spec.sample_rate);
-    if segments.is_empty() {
-        return Ok(Vec::new());
-    }
+    Ok((spec.sample_rate, samples))
+}
 
+fn create_sense_voice_recognizer(
+    model_dir: &Path,
+    language: Option<&str>,
+) -> Result<OfflineRecognizer> {
     let (model_path, tokens_path) = ensure_sense_voice_model(model_dir)?;
     let mut config = OfflineRecognizerConfig::default();
     config.model_config.sense_voice = OfflineSenseVoiceModelConfig {
@@ -52,13 +180,19 @@ pub fn transcribe_wav_with_sherpa(
         .map(usize::from)
         .unwrap_or(1)
         .clamp(1, 8) as i32;
-    let recognizer =
-        OfflineRecognizer::create(&config).context("Không khởi tạo được Sherpa-ONNX SenseVoice")?;
+    OfflineRecognizer::create(&config).context("Không khởi tạo được Sherpa-ONNX SenseVoice")
+}
 
+fn decode_segments(
+    recognizer: &OfflineRecognizer,
+    sample_rate: u32,
+    segments: Vec<crate::SpeechSegment>,
+    offset_ms: u64,
+) -> Result<Vec<RawSubtitleCue>> {
     let mut cues = Vec::new();
     for segment in segments {
         let stream = recognizer.create_stream();
-        stream.accept_waveform(spec.sample_rate as i32, &segment.samples);
+        stream.accept_waveform(sample_rate as i32, &segment.samples);
         recognizer.decode(&stream);
         let Some(result) = stream.get_result() else {
             continue;
@@ -69,8 +203,8 @@ pub fn transcribe_wav_with_sherpa(
         }
         cues.push(RawSubtitleCue {
             id: cues.len() + 1,
-            start_ms: segment.start_ms,
-            end_ms: segment.end_ms,
+            start_ms: segment.start_ms.saturating_add(offset_ms),
+            end_ms: segment.end_ms.saturating_add(offset_ms),
             raw_text: text,
             asr_evidence: None,
             vtt_settings: Some("line:90%".to_string()),
@@ -143,7 +277,24 @@ fn download_huggingface_file(repo: &str, name: &str, target: &Path) -> Result<()
 
 #[cfg(test)]
 mod tests {
-    use super::clean_sensevoice_tags;
+    use super::{build_sherpa_ocr_windows, clean_sensevoice_tags};
+    use core_types::{RawSubtitleCue, SpeechMode};
+
+    fn cue(id: usize, start_ms: u64, end_ms: u64, position: &str) -> RawSubtitleCue {
+        RawSubtitleCue {
+            id,
+            start_ms,
+            end_ms,
+            raw_text: "文字".to_string(),
+            asr_evidence: None,
+            vtt_settings: Some(position.to_string()),
+            active_face_id: None,
+            is_monologue: false,
+            is_crowd_chorus: false,
+            speech_mode: SpeechMode::DirectDialogue,
+            reverb_score: 0.0,
+        }
+    }
 
     #[test]
     fn removes_sensevoice_language_and_event_tags() {
@@ -151,5 +302,24 @@ mod tests {
             clean_sensevoice_tags("<|en|><|NEUTRAL|><|Speech|>hello world"),
             "hello world"
         );
+    }
+
+    #[test]
+    fn builds_padded_merged_windows_only_for_dialogue_and_clips_to_duration() {
+        let cues = vec![
+            cue(1, 100, 500, "line:90%"),
+            cue(2, 450, 700, "line:90%"),
+            cue(3, 800, 900, "line:20%"),
+            cue(4, 1_100, 1_200, "line:90%"),
+            cue(5, 1_300, 1_300, "line:90%"),
+        ];
+
+        let windows = build_sherpa_ocr_windows(&cues, 1_250, 100);
+
+        assert_eq!(windows.len(), 2);
+        assert_eq!(windows[0].cue_ids, vec![1, 2]);
+        assert_eq!((windows[0].start_ms, windows[0].end_ms), (0, 800));
+        assert_eq!(windows[1].cue_ids, vec![4]);
+        assert_eq!((windows[1].start_ms, windows[1].end_ms), (1_000, 1_250));
     }
 }

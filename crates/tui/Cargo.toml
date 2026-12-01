@@ -1,5 +1,5 @@
 [package]
-name = "TUI"
+name = "cli_gui_form"
 version = "0.1.0"
 edition = "2024"
 authors = ["Dang Hieu <danghieu7424@gmail.com>"]

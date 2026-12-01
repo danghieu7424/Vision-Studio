@@ -1,7 +1,7 @@
 # ==============================================================================
-# VisionSub Studio — Cấu hình Pipeline tự động (thay thế cho cờ CLI dài)
-# Chạy mặc định: .\target\release\vision-sub-studio.exe --cli
-# Hoặc chỉ định file khác: .\target\release\vision-sub-studio.exe --cli --config my.toml
+# VisionSub Studio — Cấu hình Pipeline tự động
+# Chạy mặc định: .\target\release\vss.exe
+# Hoặc chỉ định file khác: .\target\release\vss.exe --config my.toml
 # Mọi mục không khai báo sẽ tự động lấy giá trị mặc định.
 # ==============================================================================
 
@@ -43,6 +43,10 @@ whisper_enabled = false
 sherpa_enabled = true
 # Để trống để SenseVoice tự nhận diện; có thể đặt "en" nếu audio là tiếng Anh.
 sherpa_language = "zh"
+# Chạy thêm Sherpa trên cửa sổ thoại OCR để đối chiếu cục bộ; mặc định tắt trong giai đoạn thử.
+ocr_window_sherpa_enabled = false
+# Padding ban đầu quanh cue OCR (ms); có thể tinh chỉnh theo kết quả đánh giá.
+ocr_window_padding_ms = 300
 
 [vlm]
 # Backend: "auto" (ưu tiên Gemini nếu có key trong .key.env/.env), "gemini", "openai", "ollama", "fallback"

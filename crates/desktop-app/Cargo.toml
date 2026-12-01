@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "vision-sub-studio"
+name = "vss"
 path = "src/main.rs"
 
 [dependencies]
@@ -18,6 +18,9 @@ core-qa.workspace = true
 core-tts.workspace = true
 core-muxing.workspace = true
 core-demux.workspace = true
+cli_gui_form.workspace = true
+crossterm.workspace = true
+ratatui.workspace = true
 toml.workspace = true
 tokio.workspace = true
 axum.workspace = true

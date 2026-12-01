@@ -12,8 +12,10 @@ flowchart LR
     AUDIO --> CLEAN["Khử nhiễu<br/>mono 16 kHz"]
     CLEAN --> SH["Sherpa SenseVoice<br/>tùy chọn"]
     CLEAN --> WH["Whisper<br/>tắt mặc định"]
-
+    SUB --> OCRWIN["Sherpa theo cửa sổ OCR<br/>opt-in: ocr_window_sherpa_enabled"]
+    CLEAN --> OCRWIN
     SUB --> CHECK["Đối chiếu theo thời gian"]
+    OCRWIN --> CHECK
     CAP --> CHECK
     SH --> CHECK
     WH --> CHECK
@@ -29,7 +31,9 @@ flowchart LR
 ```
 
 - OCR là nguồn chữ và mốc thời gian chính cho subtitle in sẵn. `line:90%` là track thoại; `line:20%` là track caption/overlay.
-- Sherpa và Whisper nghe trên vocal đã khử nhiễu, sau đó được so với từng cue OCR theo phần thời gian giao nhau. Báo cáo lưu cue ASR có overlap thời gian lớn nhất, số mili-giây overlap và `text_overlap_ratio` xấp xỉ.
+- Sherpa VAD và Whisper nghe trên vocal đã khử nhiễu, sau đó được so với từng cue OCR theo phần thời gian giao nhau. Báo cáo lưu cue ASR có overlap thời gian lớn nhất, số mili-giây overlap và `text_overlap_ratio` xấp xỉ.
+- Lượt Sherpa theo cửa sổ OCR là opt-in và chỉ xử lý cue thoại `line:90%`; chunk có padding được gộp nếu chồng lấn, timestamp kết quả quy về timeline vocal. Bật bằng `[asr].ocr_window_sherpa_enabled = true` hoặc `--ocr-window-sherpa`; điều chỉnh khoảng đệm bằng `[asr].ocr_window_padding_ms` hoặc `--ocr-window-padding-ms`.
+- Kết quả OCR-window được lưu trong `ASR/sherpa_ocr_windows.json`, VTT để kiểm tra trong `ASR/sherpa_ocr_windowed.vtt`, và cross-check tại trường `sherpa_ocr_window`. Kết quả này không tự sửa OCR, không được trộn vào cue phụ đề cuối và không tham gia lọc `line:20%` caption/watermark.
 - `text_overlap_ratio` chỉ là chỉ báo ký tự đơn giản, không phải CER, căn chỉnh từ, hay kết quả bỏ phiếu giữa các mô hình. Báo cáo đối chiếu không tự sửa OCR.
 - ASR được gắn vào cue OCR làm chứng cứ cho bước phân loại/dịch. Sherpa không được đưa thành cue phụ đề cuối. Khi bật Whisper, Whisper có thể bổ sung cue tiếng Trung không có OCR trùng thời gian; cue OCR vẫn giữ văn bản và thời gian gốc.
 - Bộ lọc watermark chỉ xét các ứng viên lặp ở track caption `line:20%`; track thoại `line:90%` không nằm trong tập ứng viên để xóa.
@@ -82,6 +86,8 @@ Các file nằm trong `.tmp_<tên-video>/`:
 | `OCR/subtitles.zh.vtt` | Kết quả OCR track thoại `line:90%` |
 | `OCR/captions.zh.vtt` | Kết quả OCR track caption `line:20%` |
 | `ASR/sherpa.vocal-clean.vtt` | Cue nhận dạng của Sherpa nếu được bật |
+| `ASR/sherpa_ocr_windowed.vtt` | Cue Sherpa nhận dạng trong các cửa sổ thoại OCR khi bật lượt thử nghiệm |
+| `ASR/sherpa_ocr_windows.json` | Kết quả OCR-window cùng cue ID và khoảng thời gian cửa sổ |
 | `ASR/whisper.vocal-clean.zh.vtt` | Cue nhận dạng của Whisper nếu được bật |
 | `ASR/asr_ocr_crosscheck.json` | Đối chiếu từng cue OCR với Whisper/Sherpa theo thời gian và ký tự |
 | `OCR/caption_filter_report.json` | Ứng viên caption được xem xét và kết quả lọc watermark |
@@ -89,6 +95,6 @@ Các file nằm trong `.tmp_<tên-video>/`:
 
 Nếu chỉ cần kiểm tra pipeline OCR/ASR, hãy xem các file trong `OCR/` và `ASR/` trước; không cần bật TTS hoặc mux. Pipeline không tự khẳng định ASR đúng hơn OCR: khi chúng bất đồng, hãy nghe đoạn audio và xem khung hình tại thời điểm cue.
 
-## Hướng mở rộng đang đề xuất
+## Trạng thái đối chiếu hai lượt
 
-Đang có đề xuất thêm lượt Sherpa chạy trên các cửa sổ vocal cắt theo timestamp cue OCR, rồi đối chiếu kết quả đó với Sherpa chạy trên các đoạn VAD toàn vocal. Đây là kế hoạch, chưa được triển khai: OCR vẫn là nguồn cue gốc, ASR chỉ là chứng cứ/đề xuất và không được dùng để xóa watermark hay ghi đè subtitle tự động. Xem [kế hoạch đối chiếu subtitle OCR–Sherpa hai lượt](./roadmaps/2026-12-01-two-pass-asr-ocr-subtitle-verification.md).
+Lượt Sherpa theo cửa sổ timestamp OCR đã được triển khai ở chế độ opt-in, sau đó đối chiếu với lượt Sherpa trên các đoạn VAD toàn vocal. Tính năng chưa được benchmark trên đoạn watermark mục tiêu và không tự xóa watermark hay ghi đè subtitle. Xem [kế hoạch đối chiếu subtitle OCR–Sherpa hai lượt](./roadmaps/2026-12-01-two-pass-asr-ocr-subtitle-verification.md).
