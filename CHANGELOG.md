@@ -16,6 +16,7 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 
 ### Benchmarks
 - Thử nghiệm riêng Sherpa Silero VAD v5 trên tập 128: độ chính xác tham chiếu đạt 59,73% toàn tập (RMS VAD 56,64%) nhưng 82,69% ở đoạn 30–90 giây (RMS 85,58%); không tích hợp vào pipeline.
+- Mở rộng so sánh trên 12 video có đủ vocal và AI VTT: Silero đạt 84,90% tổng thể, 3/12 video qua 90%, kém RMS VAD (86,98%, 4/12); Silero chỉ thắng RMS ở 4/12 video.
 
 ### Fixed
 - Nạp các cặp xưng hô tường minh từ genre profile vào graph cho prompt và QA; cache dịch cảnh nay thay đổi theo prompt/preset để không tái dùng kết quả cũ khi đổi quy tắc.
