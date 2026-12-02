@@ -20,6 +20,7 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 - Thử Paraformer-small với cùng RMS VAD trên 12 mẫu: đạt 82,07% tổng thể, 0/12 video qua 90% và thấp hơn SenseVoice ở cả 12; decode nhanh hơn khoảng 2,6 lần nhưng một số đoạn ngắn gặp lỗi ONNX và trả kết quả rỗng; không tích hợp.
 - So sánh cache trên 8 video có đủ OCR-window: accuracy theo AI VTT là OCR 89,18%, Sherpa-VAD 87,46%, OCR-window 88,94%; OCR-window chưa cải thiện baseline OCR.
 - Chẩn đoán đoạn EP126 `145–183s`: OCR 20,81%, Sherpa-VAD 88,59%, OCR-window 87,25%; bỏ watermark lặp và thêm 8 cue phục hồi đề xuất đạt 71,81% trong phép thử offline, vẫn không tự ghi đè hay hợp nhất phụ đề.
+- Benchmark Sherpa-VAD trên 6 tập 橙橙小爱 với VTT tiếng Trung chuẩn do người dùng cung cấp: baseline 84,99%; cấu hình tốt nhất trong 5 cấu hình đạt 86,57%, chỉ 1/6 tập qua 90%; tham chiếu được người dùng nêu là 99,98% nhưng chưa được kiểm chứng độc lập. Không đổi production; chi tiết trong `input/橙橙小爱/VAD-Sherpa-Benchmark.md`.
 
 ### Fixed
 - Nạp các cặp xưng hô tường minh từ genre profile vào graph cho prompt và QA; cache dịch cảnh nay thay đổi theo prompt/preset để không tái dùng kết quả cũ khi đổi quy tắc.
