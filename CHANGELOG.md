@@ -22,6 +22,10 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 - Chẩn đoán đoạn EP126 `145–183s`: OCR 20,81%, Sherpa-VAD 88,59%, OCR-window 87,25%; bỏ watermark lặp và thêm 8 cue phục hồi đề xuất đạt 71,81% trong phép thử offline, vẫn không tự ghi đè hay hợp nhất phụ đề.
 - Benchmark Sherpa-VAD trên 6 tập 橙橙小爱 với VTT tiếng Trung chuẩn do người dùng cung cấp: baseline 84,99%; cấu hình tốt nhất trong 5 cấu hình đạt 86,57%, chỉ 1/6 tập qua 90%; tham chiếu được người dùng nêu là 99,98% nhưng chưa được kiểm chứng độc lập. Không đổi production; chi tiết trong `input/橙橙小爱/VAD-Sherpa-Benchmark.md`.
 - So sánh ASR CPU trên vocal-clean của 6 tập 橙橙小爱: Qwen3-ASR-0.6B CER 7,30%/13:40, FunASR Paraformer-zh + FSMN-VAD + CT-Punc CER 8,38%/1:17, Sherpa text-only baseline 10,40%; FireRedASR-AED-L chỉ chạy EP01 theo phạm vi đã chọn (CER 8,87%, RTF 1,778). Không đổi production; phương pháp và giới hạn trong `input/橙橙小爱/ASR-CPU-Model-Benchmark.md`.
+- Benchmark FunASR SeACo Paraformer + FSMN-VAD + CT-Transformer bằng ONNX Runtime CPU trên sáu tập: CER 9,81% (461/4.701), suy luận 68,68 giây sau warm-up, nhanh hơn PyTorch 10,6% nhưng kém hơn 1,43 điểm CER; trả timestamp ở 374/374 đoạn thoại. Lần export/tải đầu mất 227,61 giây; chưa đổi production. Chi tiết trong `input/橙橙小爱/ASR-CPU-Model-Benchmark.md`.
+
+### Removed
+- Xóa thử nghiệm Rust độc lập `crates/core-onnx` chưa tích hợp; benchmark FunASR ONNX dùng ONNX Runtime trực tiếp, còn thử nghiệm provider trước đó chỉ chạy synthetic MatMul và CPU nhanh hơn DirectML trên máy này.
 
 ### Fixed
 - Nạp các cặp xưng hô tường minh từ genre profile vào graph cho prompt và QA; cache dịch cảnh nay thay đổi theo prompt/preset để không tái dùng kết quả cũ khi đổi quy tắc.
