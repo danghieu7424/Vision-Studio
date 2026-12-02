@@ -14,6 +14,9 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 - Đổi tên package thư viện TUI từ `cli_gui_form` thành `tui` và đồng bộ các import trong ứng dụng, examples, tài liệu và lockfiles.
 - Cập nhật kế hoạch đối chiếu subtitle OCR–Sherpa hai lượt với trạng thái triển khai opt-in, giới hạn hiện tại và các bước benchmark còn lại.
 
+### Benchmarks
+- Thử nghiệm riêng Sherpa Silero VAD v5 trên tập 128: độ chính xác tham chiếu đạt 59,73% toàn tập (RMS VAD 56,64%) nhưng 82,69% ở đoạn 30–90 giây (RMS 85,58%); không tích hợp vào pipeline.
+
 ### Fixed
 - Nạp các cặp xưng hô tường minh từ genre profile vào graph cho prompt và QA; cache dịch cảnh nay thay đổi theo prompt/preset để không tái dùng kết quả cũ khi đổi quy tắc.
 - Tạo thư mục cha cho mux stamp kể cả khi không cần stretch video, tránh báo pipeline thất bại sau khi MKV đã được mux.
