@@ -629,7 +629,7 @@ dependencies = [
 
 [[package]]
 name = "core-demux"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "core-muxing",
@@ -671,7 +671,7 @@ checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
 
 [[package]]
 name = "core-ingestion"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "core-types",
@@ -682,7 +682,7 @@ dependencies = [
 
 [[package]]
 name = "core-muxing"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "core-tts",
@@ -691,7 +691,7 @@ dependencies = [
 
 [[package]]
 name = "core-ontology"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "core-types",
@@ -704,7 +704,7 @@ dependencies = [
 
 [[package]]
 name = "core-perception"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "core-qa",
@@ -722,7 +722,7 @@ dependencies = [
 
 [[package]]
 name = "core-qa"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "core-ontology",
@@ -734,7 +734,7 @@ dependencies = [
 
 [[package]]
 name = "core-tts"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "core-types",
@@ -755,7 +755,7 @@ dependencies = [
 
 [[package]]
 name = "core-types"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -764,7 +764,7 @@ dependencies = [
 
 [[package]]
 name = "core-vlm"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1062,7 +1062,7 @@ dependencies = [
 
 [[package]]
 name = "desktop-app"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "axum",

@@ -1,18 +1,26 @@
 //! Multimodal perception: native PaddleOCR ONNX + Whisper ASR (`whisper-rs`) with energy VAD,
 //! DSP reverb/monologue detection, and crowd-chorus classification.
 
+#[cfg(feature = "asr")]
 pub mod asr_ocr_diagnostics;
 pub mod denoise;
 pub mod ocr;
+#[cfg(feature = "asr")]
 pub mod sherpa;
 
+#[cfg(feature = "asr")]
 use anyhow::{Context, Result};
+#[cfg(feature = "asr")]
 use core_types::{RawSubtitleCue, SpeechMode};
+#[cfg(feature = "asr")]
 use hound::WavReader;
+#[cfg(feature = "asr")]
 use std::path::Path;
+#[cfg(feature = "asr")]
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
 /// A contiguous speech segment extracted by energy-based VAD.
+#[cfg(feature = "asr")]
 #[derive(Debug, Clone)]
 pub struct SpeechSegment {
     pub start_ms: u64,
@@ -21,6 +29,7 @@ pub struct SpeechSegment {
 }
 
 /// Segment 16kHz mono float audio into speech chunks using RMS energy VAD + 400ms hangover.
+#[cfg(feature = "asr")]
 pub fn segment_speech_energy_vad(samples: &[f32], sample_rate: u32) -> Vec<SpeechSegment> {
     let frame_len = (sample_rate as usize * 20) / 1000; // 20ms
     if frame_len == 0 || samples.is_empty() {
@@ -82,6 +91,7 @@ pub fn segment_speech_energy_vad(samples: &[f32], sample_rate: u32) -> Vec<Speec
 }
 
 /// Run native `whisper-rs` ASR on a 16kHz mono WAV file and return index-locked `RawSubtitleCue`s.
+#[cfg(feature = "asr")]
 pub fn transcribe_wav_with_whisper(
     wav_path: &Path,
     model_path: &Path,
@@ -91,6 +101,7 @@ pub fn transcribe_wav_with_whisper(
 }
 
 /// Run Whisper and report completed VAD segments against their known total.
+#[cfg(feature = "asr")]
 pub fn transcribe_wav_with_whisper_with_progress<F>(
     wav_path: &Path,
     model_path: &Path,
@@ -215,6 +226,7 @@ where
 
 /// Compute an autocorrelation-based late-to-early reflection ratio (`0.0..=1.0`) on a 16kHz PCM slice.
 /// Higher scores indicate artificial reverb/echo commonly used for inner monologues.
+#[cfg(feature = "asr")]
 pub fn compute_reverb_score(samples: &[i16], sample_rate: u32) -> f32 {
     if samples.len() < (sample_rate as usize / 10) {
         return 0.0;
@@ -247,6 +259,7 @@ pub fn compute_reverb_score(samples: &[i16], sample_rate: u32) -> f32 {
 }
 
 /// Analyze a 16kHz mono WAV file and populate `reverb_score` and `speech_mode` for each cue.
+#[cfg(feature = "asr")]
 pub fn enrich_cues_with_audio_dsp(wav_path: &Path, cues: &mut [RawSubtitleCue]) -> Result<()> {
     let mut reader = WavReader::open(wav_path)
         .with_context(|| format!("Failed to open WAV file: {}", wav_path.display()))?;
@@ -269,6 +282,7 @@ pub fn enrich_cues_with_audio_dsp(wav_path: &Path, cues: &mut [RawSubtitleCue]) 
 }
 
 /// Classify a cue's speaking mode using visual lip-sync, face count, text markers, and DSP reverb.
+#[cfg(feature = "asr")]
 pub fn classify_speech_mode(
     cue: &RawSubtitleCue,
     active_faces_count: usize,
@@ -300,6 +314,7 @@ pub fn classify_speech_mode(
 }
 
 #[cfg(test)]
+#[cfg(feature = "asr")]
 mod tests {
     use super::*;
 

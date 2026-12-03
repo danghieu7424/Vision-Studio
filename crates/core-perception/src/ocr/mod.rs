@@ -16,7 +16,7 @@ use shared::{FRAME_H, FRAME_W, contains_cjk};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use subtitles::SubtitleTracker;
 
@@ -25,6 +25,72 @@ use subtitles::SubtitleTracker;
 pub struct OcrExtractionOutput {
     pub subtitle_cues: Vec<RawSubtitleCue>,
     pub caption_cues: Vec<RawSubtitleCue>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OcrTrack {
+    Subtitles,
+    Captions,
+}
+
+pub struct OcrTrackRequest {
+    pub video_path: PathBuf,
+    pub ocr_model_dir: PathBuf,
+    pub roi: NormalizedRoi,
+    pub fps: u32,
+    pub track: OcrTrack,
+    pub source_start_ms: u64,
+    pub duration_ms: u64,
+}
+
+enum SingleOcrTracker {
+    Subtitles(SubtitleTracker),
+    Captions(CaptionTracker),
+}
+
+impl SingleOcrTracker {
+    fn process_frame(
+        &mut self,
+        engine: &pure_onnx_ocr::OcrEngine,
+        frame: &[u8],
+        timestamp_ms: u64,
+    ) -> Result<()> {
+        match self {
+            Self::Subtitles(tracker) => tracker.process_frame(engine, frame, timestamp_ms),
+            Self::Captions(tracker) => tracker.process_frame(engine, frame, timestamp_ms),
+        }
+    }
+
+    fn finalize(self, duration_ms: Option<u64>) -> Vec<RawSubtitleCue> {
+        match self {
+            Self::Subtitles(tracker) => tracker.finalize(duration_ms),
+            Self::Captions(tracker) => tracker.finalize(duration_ms),
+        }
+    }
+}
+
+/// The OCR models shipped with Vision Studio, overridable for packaged installs.
+pub fn default_ocr_model_dir() -> PathBuf {
+    std::env::var_os("DUBBING_STUDIO_OCR_MODEL_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../models/OCR"))
+}
+
+fn ffmpeg_command() -> Command {
+    let executable = if cfg!(windows) {
+        "ffmpeg.exe"
+    } else {
+        "ffmpeg"
+    };
+    if let Some(root) = std::env::var_os("FFMPEG_DIR") {
+        let root = PathBuf::from(root);
+        for path in [root.join("bin").join(executable), root.join(executable)] {
+            if path.is_file() {
+                return Command::new(path);
+            }
+        }
+    }
+    Command::new("ffmpeg")
 }
 
 impl OcrExtractionOutput {
@@ -93,7 +159,7 @@ where
         .build()
         .context("Failed to initialize pure-onnx-ocr OcrEngine")?;
 
-    let mut child = Command::new("ffmpeg")
+    let mut child = ffmpeg_command()
         .args(["-v", "error", "-i"])
         .arg(video_path)
         .args(["-vf", &vf, "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"])
@@ -151,6 +217,119 @@ where
         subtitle_cues: sub_tracker.finalize(duration_ms),
         caption_cues: cap_tracker.finalize(duration_ms),
     })
+}
+
+/// Extract one OCR lane from a selected source window and report frame progress.
+pub fn extract_ocr_track_with_progress<F>(
+    request: OcrTrackRequest,
+    mut on_progress: F,
+) -> Result<Vec<RawSubtitleCue>>
+where
+    F: FnMut(usize, usize),
+{
+    if !(1..=60).contains(&request.fps) {
+        anyhow::bail!(
+            "OCR frame rate must be between 1 and 60, got {}",
+            request.fps
+        );
+    }
+    if request.duration_ms == 0 {
+        anyhow::bail!("OCR source window must be longer than zero");
+    }
+
+    let det_path = request.ocr_model_dir.join("det.onnx");
+    let rec_path = request.ocr_model_dir.join("rec.onnx");
+    let keys_path = request.ocr_model_dir.join("keys.txt");
+    if !det_path.exists() || !rec_path.exists() || !keys_path.exists() {
+        anyhow::bail!(
+            "Missing OCR model files (det.onnx, rec.onnx, keys.txt) in {}",
+            request.ocr_model_dir.display()
+        );
+    }
+
+    let engine = OcrEngineBuilder::new()
+        .det_model_path(det_path.to_string_lossy().as_ref())
+        .rec_model_path(rec_path.to_string_lossy().as_ref())
+        .dictionary_path(keys_path.to_string_lossy().as_ref())
+        .det_limit_side_len(640)
+        .build()
+        .context("Failed to initialize pure-onnx-ocr OcrEngine")?;
+
+    let seek = format!("{:.3}", request.source_start_ms as f64 / 1000.0);
+    let duration = format!("{:.3}", request.duration_ms as f64 / 1000.0);
+    let filter = format!("fps={},scale=640:360:flags=bilinear", request.fps);
+    let mut child = ffmpeg_command()
+        .args(["-v", "error", "-ss"])
+        .arg(seek)
+        .arg("-i")
+        .arg(&request.video_path)
+        .arg("-t")
+        .arg(duration)
+        .arg("-vf")
+        .arg(filter)
+        .args(["-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .with_context(|| {
+            format!(
+                "Failed to spawn ffmpeg for OCR frame streaming: {}",
+                request.video_path.display()
+            )
+        })?;
+
+    let mut stdout = child
+        .stdout
+        .take()
+        .context("Failed to capture ffmpeg stdout")?;
+    let mut frame_buf = vec![0u8; FRAME_W * FRAME_H * 3];
+    let mut tracker = match request.track {
+        OcrTrack::Subtitles => {
+            SingleOcrTracker::Subtitles(SubtitleTracker::new(request.roi, request.fps))
+        }
+        OcrTrack::Captions => {
+            SingleOcrTracker::Captions(CaptionTracker::new(request.roi, request.fps))
+        }
+    };
+    let total_frames =
+        usize::try_from(request.duration_ms.saturating_mul(request.fps as u64) / 1000)
+            .unwrap_or(usize::MAX)
+            .max(1);
+    let step_ms = 1000 / request.fps as u64;
+    let mut frame_index = 0usize;
+    let mut last_percent = 0usize;
+    on_progress(0, total_frames);
+
+    loop {
+        match stdout.read_exact(&mut frame_buf) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => break,
+            Err(error) => return Err(error).context("Failed while reading OCR frames from ffmpeg"),
+        }
+        let timestamp_ms = frame_index as u64 * step_ms;
+        tracker.process_frame(&engine, &frame_buf, timestamp_ms)?;
+        frame_index += 1;
+        let percent = (frame_index.saturating_mul(100) / total_frames).min(100);
+        if percent > last_percent {
+            on_progress(frame_index.min(total_frames), total_frames);
+            last_percent = percent;
+        }
+    }
+
+    let status = child
+        .wait()
+        .context("Failed waiting for ffmpeg OCR process")?;
+    if !status.success() {
+        anyhow::bail!("ffmpeg failed while decoding OCR source (status {status})");
+    }
+
+    let mut cues = tracker.finalize(Some(request.duration_ms));
+    for cue in &mut cues {
+        cue.start_ms = cue.start_ms.saturating_add(request.source_start_ms);
+        cue.end_ms = cue.end_ms.saturating_add(request.source_start_ms);
+    }
+    on_progress(total_frames, total_frames);
+    Ok(cues)
 }
 
 /// Backward-compatible combined OCR extractor.

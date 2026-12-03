@@ -1,14 +1,14 @@
 # Repository Review — VisionSub Studio
 
-- **Version:** `0.7.1`
-- **Format (`cargo fmt --all -- --check`):** Pass
-- **Lint (`cargo clippy --workspace --all-targets -- -D warnings`):** Pass (0 warnings)
+- **Version:** `0.8.0`
+- **Format:** The changed OCR module passes `rustfmt --check --edition 2024`; the workspace check is blocked by existing formatting differences in `core-qa` and `core-types`.
+- **Lint:** `core-perception` passes Clippy with the existing `core-types` `type_complexity` warning allowed. The strict command is blocked by that warning in unchanged `core-types`.
 - **Release build (`cargo build --release -p desktop-app`):** Pass; Sherpa shared DLLs load at startup.
-- **Tests:** `core-perception` 9/9 pass (previous verification). Focused `desktop-app` test is currently blocked at MSVC linking (`LNK2038`: `MT_StaticRelease` vs `MD_DynamicRelease`); `cargo test --workspace` has the same native-runtime limitation. See `docs/reviews/2026-11-29-sherpa-caption-filter-evaluate.md`.
+- **Tests:** `cargo test -p core-perception -j 1` passes 14/14 with default ASR features. The no-default-features run passed 7/7 in the prior verification. The full workspace suite was not run.
 - **Security Audit (`cargo audit`):** 6 advisories for build-time `zip 2.6.1` (introduced by `sherpa-onnx-sys`) plus 3 unmaintained-crate warnings (`number_prefix`, `paste`, `ttf-parser`); audit is not clean.
 - **Frontend Build (`frontend/dist`):** Built via `esbuild` + `sass` (Hybrid FSD + Atomic SCSS Glassmorphism)
-- **Latest verification log:** `docs/reviews/2026-11-29-sherpa-caption-filter-evaluate.md` (Sherpa/caption filter implementation; no end-to-end video run performed).
-- **Known env limitation:** `cargo test` cho crate link `ort` (`core-tts`, `core-demux`) hỏng ở môi trường Windows hiện tại (`LNK2038` MSVCRT mismatch, `LNK2005` duplicate symbols); clippy `-D warnings` và build `--release` pass, unit test `core-demux` (DSP/limiter/freeze) đã viết nhưng chưa chạy được ở đây.
+- **Latest verification log:** `docs/reviews/2026-12-04-session-log.md` (OCR API and editor integration; no end-to-end video run performed).
+- **Known env limitation:** `cargo test` cho crate link `ort` (`core-tts`, `core-demux`) hỏng ở môi trường Windows hiện tại (`LNK2038` MSVCRT mismatch, `LNK2005` duplicate symbols); release build đã qua ở lần xác minh trước, nhưng strict Clippy hiện bị chặn bởi lint có sẵn trong `core-types`. Unit test `core-demux` (DSP/limiter/freeze) đã viết nhưng chưa chạy được ở đây.
 
 ## Architecture & Pipeline Notes
 

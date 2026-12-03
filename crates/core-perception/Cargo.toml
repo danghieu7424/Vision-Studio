@@ -7,6 +7,11 @@ license.workspace = true
 [[bin]]
 name = "asr-ocr-diagnostic"
 path = "src/bin/asr_ocr_diagnostic.rs"
+required-features = ["asr"]
+
+[features]
+default = ["asr"]
+asr = ["dep:reqwest", "dep:sherpa-onnx", "dep:whisper-rs"]
 
 [dependencies]
 core-types.workspace = true
@@ -16,8 +21,8 @@ hound.workspace = true
 tracing.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-reqwest = { workspace = true, features = ["blocking"] }
-sherpa-onnx.workspace = true
-whisper-rs.workspace = true
+reqwest = { workspace = true, features = ["blocking"], optional = true }
+sherpa-onnx = { workspace = true, optional = true }
+whisper-rs = { workspace = true, optional = true }
 pure-onnx-ocr.workspace = true
 image.workspace = true

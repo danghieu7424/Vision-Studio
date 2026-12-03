@@ -3,9 +3,10 @@
 Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **VisionSub Studio** theo chuẩn [Keep a Changelog 1.1.0](https://keepachangelog.com/vi/1.1.0/).
 
 ## [Unreleased]
-> Thay đổi của v0.7.4
+> Thay đổi của v0.8.0
 
 ### Added
+- Thêm API OCR-only cho `core-perception` để trích xuất captions hoặc subtitles theo ROI chuẩn hóa, khoảng thời gian nguồn và FPS; giữ các phụ thuộc ASR sau feature `asr` mặc định.
 - Gắn voice tag vào cue thoại trong VTT tiếng Trung dựa trên speaker ID đã căn chỉnh từ bản dịch, giữ caption và speaker chưa xác định không gắn nhãn.
 - Thêm preset `urban_teacher_romance` cho 《女教师青梅赖上我》 với quy tắc xưng hô, vai trò giảng viên, bạn thanh mai và thuật ngữ/tên riêng theo phụ đề mẫu.
 - Thêm lượt Sherpa opt-in theo các cửa sổ thời gian cue thoại OCR, gộp cửa sổ chồng lấn, giữ timestamp vocal tuyệt đối và ghi evidence riêng vào báo cáo cross-check.

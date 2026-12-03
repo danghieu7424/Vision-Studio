@@ -8,7 +8,7 @@
 | --- | --- |
 | `crates/core-types` | Kiểu dữ liệu dùng chung (`RawSubtitleCue`, `SceneChunk`, `DirectedPronounEdge`, `TranslatedCue`, `FinalSubtitleCue`) |
 | `crates/core-ingestion` | `ffmpeg`/`ffprobe`: đo thời lượng, tách audio 16kHz mono, phát hiện chuyển cảnh, gom `SceneChunk` |
-| `crates/core-perception` | PaddleOCR ONNX; Whisper tùy chọn + Sherpa SenseVoice VAD và OCR-window trên stem vocals đã khử nhiễu; phân tích độ vang DSP; nhóm recurrence watermark không gộp cue |
+| `crates/core-perception` | PaddleOCR ONNX và API OCR-only; feature `asr` mặc định bật Whisper/Sherpa SenseVoice VAD cùng OCR-window trên stem vocals đã khử nhiễu; phân tích độ vang DSP; nhóm recurrence watermark không gộp cue |
 | `crates/core-ontology` | Đồ thị quan hệ có hướng (`petgraph`), nạp `genres/*.toml`, `SeriesStateStack` (hồi ức), `ScenePresenceStack` |
 | `crates/core-vlm` | `VramOrchestrator` (RAII giải phóng VRAM tuần tự), `OllamaVlmBackend`, `GlossaryFallbackBackend`, vòng lặp QA-retry |
 | `crates/core-qa` | `PronounLinter` chống đảo vai xưng hô, tính CPS, ngắt 2 dòng, xuất `.vi.vtt` & `.vi.srt` |
