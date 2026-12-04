@@ -11,6 +11,19 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+fn suppress_console(command: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    let _ = command;
+}
+
 #[derive(Serialize)]
 struct G2pRequest {
     text: String,
@@ -31,6 +44,7 @@ pub struct G2pWorker {
     child: Child,
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
+    failed: bool,
 }
 
 impl G2pWorker {
@@ -70,6 +84,7 @@ impl G2pWorker {
                 if let Some(parent) = absolute_path.parent() {
                     cmd.current_dir(parent);
                 }
+                suppress_console(&mut cmd);
                 if let Ok(mut child) = cmd
                     .stdin(Stdio::piped())
                     .stdout(Stdio::piped())
@@ -85,8 +100,10 @@ impl G2pWorker {
         for script in &py_script_cands {
             if script.exists() {
                 for py in &python_cands {
-                    if let Ok(mut child) = Command::new(py)
-                        .arg(script)
+                    let mut cmd = Command::new(py);
+                    cmd.arg(script);
+                    suppress_console(&mut cmd);
+                    if let Ok(mut child) = cmd
                         .stdin(Stdio::piped())
                         .stdout(Stdio::piped())
                         .stderr(Stdio::null())
@@ -120,6 +137,7 @@ impl G2pWorker {
             child,
             stdin,
             stdout,
+            failed: false,
         })
     }
 
@@ -169,27 +187,38 @@ impl G2pWorker {
         }
     }
 
+    /// Whether all restart attempts have failed and this worker is unusable.
+    pub fn is_failed(&self) -> bool {
+        self.failed
+    }
+
     pub fn phonemize(&mut self, text: &str) -> Result<String> {
+        if self.failed {
+            return Err(anyhow!(
+                "G2P worker is unavailable after its previous failures"
+            ));
+        }
+
         for attempt in 0..3 {
             match self.try_phonemize_once(text) {
                 Ok(res) => return Ok(res),
                 Err(e) => {
                     log_event(
                         &self.events,
-                        format!(
-                            "G2P lần {} thất bại: {e}; đang khởi động lại worker.",
-                            attempt + 1
-                        ),
+                        format!("G2P lần {} thất bại: {e}.", attempt + 1),
                     );
-                    if let Err(restart_err) = self.restart() {
-                        log_event(
-                            &self.events,
-                            format!("Không thể khởi động lại G2P worker: {restart_err}"),
-                        );
+                    if attempt < 2 {
+                        if let Err(restart_err) = self.restart() {
+                            log_event(
+                                &self.events,
+                                format!("Không thể khởi động lại G2P worker: {restart_err}"),
+                            );
+                        }
                     }
                 }
             }
         }
+        self.failed = true;
         Err(anyhow!("G2P worker thất bại sau 3 lần thử"))
     }
 }
