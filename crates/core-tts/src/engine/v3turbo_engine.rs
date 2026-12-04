@@ -90,7 +90,7 @@ impl VietNEUTurboEngine {
 
             // Thử khởi tạo với DirectML EP nếu GPU khả dụng
             if use_gpu {
-                let dml_ep = ort::execution_providers::DirectMLExecutionProvider::default().build();
+                let dml_ep = ort::ep::DirectML::default().build();
                 let dml_session = Session::builder()
                     .map_err(|e| anyhow!("{:?}", e))?
                     .with_optimization_level(GraphOptimizationLevel::Level1)
@@ -115,7 +115,7 @@ impl VietNEUTurboEngine {
 
             // Fallback CPU Execution Provider
             let builder = Session::builder().map_err(|e| anyhow!("{:?}", e))?;
-            let builder = builder
+            let mut builder = builder
                 .with_optimization_level(GraphOptimizationLevel::Level1)
                 .map_err(|e| anyhow!("{:?}", e))?
                 .with_intra_threads(threads)

@@ -31,18 +31,65 @@ pub const MOSS_CODEC_FILES: &[&str] = &[
     "moss_audio_tokenizer_decode_shared.data",
 ];
 
-/// Đảm bảo toàn bộ tài nguyên của VieNeu-TTS v3 Turbo INT8 sẵn sàng trong `model_dir/tts/v3turbo`
-pub fn ensure_v3turbo_models(model_dir: &Path, events: &Option<EventCallback>) -> Result<PathBuf> {
+fn file_ready(path: &Path) -> bool {
+    path.is_file() && fs::metadata(path).is_ok_and(|metadata| metadata.len() > 0)
+}
+
+fn copy_atomic(source: &Path, destination: &Path) -> Result<()> {
+    if file_ready(destination) {
+        return Ok(());
+    }
+    if destination.exists() {
+        fs::remove_file(destination)?;
+    }
+    let file_name = destination
+        .file_name()
+        .ok_or_else(|| anyhow!("Đường dẫn model không hợp lệ: {}", destination.display()))?;
+    let temporary = destination.with_file_name(format!(
+        "{}.{}.partial",
+        file_name.to_string_lossy(),
+        std::process::id()
+    ));
+    fs::copy(source, &temporary)?;
+    if !file_ready(&temporary) {
+        let _ = fs::remove_file(&temporary);
+        return Err(anyhow!("File model rỗng: {}", source.display()));
+    }
+    fs::rename(&temporary, destination)?;
+    Ok(())
+}
+
+/// Whether all VieNeu-TTS v3-Turbo and MOSS model files are installed.
+pub fn v3turbo_models_ready(model_dir: &Path) -> bool {
+    V3TURBO_GRAPH_FILES
+        .iter()
+        .chain(MOSS_CODEC_FILES)
+        .chain(std::iter::once(&"voices_v3_turbo.json"))
+        .all(|file| file_ready(&model_dir.join("tts").join("v3turbo").join(file)))
+}
+
+/// Ensures all VieNeu-TTS v3-Turbo files, reporting completed files.
+pub fn ensure_v3turbo_models_with_progress(
+    model_dir: &Path,
+    events: &Option<EventCallback>,
+    mut progress: impl FnMut(usize, usize),
+) -> Result<PathBuf> {
     let target_dir = model_dir.join("tts").join("v3turbo");
     fs::create_dir_all(&target_dir)?;
 
-    let mut all_files: Vec<&str> = Vec::new();
-    all_files.extend_from_slice(V3TURBO_GRAPH_FILES);
-    all_files.extend_from_slice(MOSS_CODEC_FILES);
-    all_files.push("voices_v3_turbo.json");
-
-    let is_complete = all_files.iter().all(|file| target_dir.join(file).exists());
-    if is_complete {
+    let all_files: Vec<&str> = V3TURBO_GRAPH_FILES
+        .iter()
+        .chain(MOSS_CODEC_FILES)
+        .copied()
+        .chain(std::iter::once("voices_v3_turbo.json"))
+        .collect();
+    let total = all_files.len();
+    let mut completed = all_files
+        .iter()
+        .filter(|file| file_ready(&target_dir.join(file)))
+        .count();
+    progress(completed, total);
+    if completed == total {
         return Ok(target_dir);
     }
 
@@ -51,55 +98,39 @@ pub fn ensure_v3turbo_models(model_dir: &Path, events: &Option<EventCallback>) -
         "Kiểm tra tài nguyên VieNeu-TTS v3 Turbo (ONNX INT8).",
     );
 
-    // 1. Kiểm tra copy file voices_v3_turbo.json từ repo nội bộ nếu chưa có
     let voices_dest = target_dir.join("voices_v3_turbo.json");
-    if !voices_dest.exists() {
+    if !file_ready(&voices_dest) {
         let local_voices_candidates = [
             model_dir.join("v3turbo").join("voices_v3_turbo.json"),
             model_dir.join("voices_v3_turbo.json"),
         ];
-        let mut copied = false;
-        for cand in &local_voices_candidates {
-            if cand.exists() {
-                fs::copy(cand, &voices_dest)?;
-                copied = true;
-                break;
-            }
-        }
-        if !copied {
+        if let Some(source) = local_voices_candidates.iter().find(|path| file_ready(path)) {
+            copy_atomic(source, &voices_dest)?;
+        } else {
             const EMBEDDED_VOICES: &str = include_str!("voices_v3_turbo.json");
             fs::write(&voices_dest, EMBEDDED_VOICES)?;
         }
+        completed += 1;
+        progress(completed, total);
     }
 
     let local_model_dir = model_dir.join("v3turbo");
     if local_model_dir.is_dir() {
-        for file in all_files
-            .iter()
-            .copied()
-            .filter(|file| *file != "voices_v3_turbo.json")
-        {
+        for file in V3TURBO_GRAPH_FILES.iter().chain(MOSS_CODEC_FILES) {
             let source = local_model_dir.join(file);
             let destination = target_dir.join(file);
-            if !destination.exists() && source.is_file() {
-                fs::copy(source, destination)?;
+            if !file_ready(&destination) && file_ready(&source) {
+                copy_atomic(&source, &destination)?;
+                completed += 1;
+                progress(completed, total);
             }
         }
     }
 
-    // Hugging Face Hub resolves its own cache before downloading.
-    let still_missing: Vec<&&str> = all_files
-        .iter()
-        .filter(|&&f| !target_dir.join(f).exists() && f != "voices_v3_turbo.json")
-        .collect();
-
-    if !still_missing.is_empty() {
+    if completed < total {
         log_event(
             events,
-            format!(
-                "Tải {} file còn thiếu từ Hugging Face.",
-                still_missing.len()
-            ),
+            format!("Tải {} file còn thiếu từ Hugging Face.", total - completed),
         );
         let api = ApiBuilder::new()
             .with_progress(false)
@@ -107,43 +138,92 @@ pub fn ensure_v3turbo_models(model_dir: &Path, events: &Option<EventCallback>) -
             .map_err(|e| anyhow!("Không thể khởi tạo HF API: {}", e))?;
 
         let v3_repo = api.model(V3TURBO_HF_REPO.to_string());
-        for &f in V3TURBO_GRAPH_FILES {
-            let dest = target_dir.join(f);
-            if !dest.exists() {
-                // Trên HF, các file này nằm ở subfolder onnx_int8
-                let remote_rel = format!("onnx_int8/{}", f);
-                match v3_repo.get(&remote_rel) {
-                    Ok(downloaded) => {
-                        fs::copy(downloaded, &dest)?;
-                    }
-                    Err(e) => {
-                        return Err(anyhow!(
-                            "Lỗi tải {} từ {}: {:?}",
-                            remote_rel,
-                            V3TURBO_HF_REPO,
-                            e
-                        ));
-                    }
-                }
+        for &file in V3TURBO_GRAPH_FILES {
+            let destination = target_dir.join(file);
+            if !file_ready(&destination) {
+                let remote_rel = format!("onnx_int8/{file}");
+                let downloaded = v3_repo.get(&remote_rel).map_err(|error| {
+                    anyhow!("Lỗi tải {} từ {}: {:?}", remote_rel, V3TURBO_HF_REPO, error)
+                })?;
+                copy_atomic(&downloaded, &destination)?;
+                completed += 1;
+                progress(completed, total);
             }
         }
 
         let moss_repo = api.model(MOSS_CODEC_HF_REPO.to_string());
-        for &f in MOSS_CODEC_FILES {
-            let dest = target_dir.join(f);
-            if !dest.exists() {
-                match moss_repo.get(f) {
-                    Ok(downloaded) => {
-                        fs::copy(downloaded, &dest)?;
-                    }
-                    Err(e) => {
-                        return Err(anyhow!("Lỗi tải {} từ {}: {:?}", f, MOSS_CODEC_HF_REPO, e));
-                    }
-                }
+        for &file in MOSS_CODEC_FILES {
+            let destination = target_dir.join(file);
+            if !file_ready(&destination) {
+                let downloaded = moss_repo.get(file).map_err(|error| {
+                    anyhow!("Lỗi tải {} từ {}: {:?}", file, MOSS_CODEC_HF_REPO, error)
+                })?;
+                copy_atomic(&downloaded, &destination)?;
+                completed += 1;
+                progress(completed, total);
             }
         }
     }
 
+    if !v3turbo_models_ready(model_dir) {
+        return Err(anyhow!(
+            "Bộ model VieNeu-TTS chưa đầy đủ trong {}",
+            target_dir.display()
+        ));
+    }
     log_event(events, "VieNeu-TTS v3 Turbo INT8 đã sẵn sàng.");
     Ok(target_dir)
+}
+
+/// Ensures all VieNeu-TTS v3-Turbo files.
+pub fn ensure_v3turbo_models(model_dir: &Path, events: &Option<EventCallback>) -> Result<PathBuf> {
+    ensure_v3turbo_models_with_progress(model_dir, events, |_, _| {})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ready_models_report_a_complete_progress_value_without_network_access() {
+        let root =
+            std::env::temp_dir().join(format!("vision-core-tts-models-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let model_dir = root.join("models");
+        let target = model_dir.join("tts").join("v3turbo");
+        fs::create_dir_all(&target).unwrap();
+        for file in V3TURBO_GRAPH_FILES
+            .iter()
+            .chain(MOSS_CODEC_FILES)
+            .copied()
+            .chain(std::iter::once("voices_v3_turbo.json"))
+        {
+            fs::write(target.join(file), b"present").unwrap();
+        }
+
+        assert!(v3turbo_models_ready(&model_dir));
+        let mut updates = Vec::new();
+        let result = ensure_v3turbo_models_with_progress(&model_dir, &None, |current, total| {
+            updates.push((current, total));
+        })
+        .unwrap();
+        assert_eq!(result, target);
+        assert_eq!(updates, vec![(10, 10)]);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn missing_model_files_keep_the_model_set_unready() {
+        let root = std::env::temp_dir().join(format!(
+            "vision-core-tts-models-missing-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let target = root.join("tts").join("v3turbo");
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join(V3TURBO_GRAPH_FILES[0]), b"present").unwrap();
+
+        assert!(!v3turbo_models_ready(&root));
+        fs::remove_dir_all(root).unwrap();
+    }
 }
