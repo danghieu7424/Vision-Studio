@@ -7,9 +7,9 @@
 
 [paths]
 # Thư mục hoặc file video đầu vào (bắt buộc nếu không truyền --input)
-input = "input/《女教师青梅赖上我》"
+input = "input/第128集｜《溟渡收尸人》_BV1ZikvzXEYk.mp4"
 # Thư mục xuất thành phẩm (.mkv)
-output = "output/《女教师青梅赖上我》"
+output = "output"
 # Thể loại phim tương ứng với file trong thư mục genres/*.toml
 # Hiện đại: học đường, thanh xuân, công sở và tổng tài.
 # genre = "modern_youth"
@@ -20,9 +20,9 @@ output = "output/《女教师青梅赖上我》"
 # Đô thị hiện đại: tình cảm, chênh lệch tuổi và cách xưng hô chú/anh - em.
 # genre = "urban_guardian_romance"
 # Đô thị hiện đại: bạn thanh mai, giảng viên đại học và tình cảm hài.
-genre = "urban_teacher_romance"
+# genre = "urban_teacher_romance"
 # Đô thị linh dị: ma quỷ, âm hồn, bùa chú và đạo thuật; hợp với 溟渡收尸人.
-# genre = "urban_supernatural"
+genre = "urban_supernatural"
 
 [ocr]
 # Vùng quét phụ đề thoại đáy màn hình: y_min,y_max,x_min,x_max (tỷ lệ 0.0 -> 1.0)

@@ -289,8 +289,7 @@ pub fn export_vi_vtt(cues: &[FinalSubtitleCue], max_line_chars: usize) -> String
 
 fn is_unknown_speaker(speaker_id: &str) -> bool {
     let normalized = speaker_id.trim().to_ascii_lowercase();
-    normalized.is_empty()
-        || matches!(normalized.as_str(), "unknown" | "s_unknown")
+    normalized.is_empty() || matches!(normalized.as_str(), "unknown" | "s_unknown")
 }
 
 /// Convert one model `SPK|UTT|TXT` chunk directly to WebVTT.
@@ -314,8 +313,8 @@ pub fn stitch_episode_vtt(
     overlap_ms: u64,
     max_line_chars: usize,
 ) -> Result<String> {
-    let cues = stitch_spk_utt_txt_chunks(chunks, speaker_map, overlap_ms)
-        .map_err(anyhow::Error::msg)?;
+    let cues =
+        stitch_spk_utt_txt_chunks(chunks, speaker_map, overlap_ms).map_err(anyhow::Error::msg)?;
     Ok(export_vi_vtt(&cues, max_line_chars))
 }
 

@@ -322,21 +322,24 @@ impl SpkUttTxtChunk {
                 )
             })
             .collect();
-        let utterance_rows = self.utterances.iter().filter(|utt| {
-            !self
-                .screen_texts
-                .iter()
-                .any(|row| row.kind != "ignore" && utt.start_ms < row.end_ms && row.start_ms < utt.end_ms)
-        }).map(|utt| {
-            (
-                utt.start_ms,
-                utt.end_ms,
-                utt.speaker_id.clone(),
-                utt.text.clone(),
-                Some(utt.speech_mode.clone()),
-                Some("line:90%".into()),
-            )
-        });
+        let utterance_rows = self
+            .utterances
+            .iter()
+            .filter(|utt| {
+                !self.screen_texts.iter().any(|row| {
+                    row.kind != "ignore" && utt.start_ms < row.end_ms && row.start_ms < utt.end_ms
+                })
+            })
+            .map(|utt| {
+                (
+                    utt.start_ms,
+                    utt.end_ms,
+                    utt.speaker_id.clone(),
+                    utt.text.clone(),
+                    Some(utt.speech_mode.clone()),
+                    Some("line:90%".into()),
+                )
+            });
         rows.extend(utterance_rows);
         rows.sort_by_key(|row| row.0);
         rows.into_iter()
@@ -390,9 +393,7 @@ pub fn stitch_spk_utt_txt_chunks(
             .iter()
             .enumerate()
             .rev()
-            .take_while(|(_, previous)| {
-                previous.end_ms.saturating_add(overlap_ms) >= cue.start_ms
-            })
+            .take_while(|(_, previous)| previous.end_ms.saturating_add(overlap_ms) >= cue.start_ms)
             .find(|(_, previous)| {
                 previous.speaker_id == cue.speaker_id
                     && previous.vi_text == cue.vi_text
