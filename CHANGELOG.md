@@ -29,6 +29,7 @@ Tài liệu này ghi lại mọi thay đổi quan trọng của dự án **Visio
 - Xóa thử nghiệm Rust độc lập `crates/core-onnx` chưa tích hợp; benchmark FunASR ONNX dùng ONNX Runtime trực tiếp, còn thử nghiệm provider trước đó chỉ chạy synthetic MatMul và CPU nhanh hơn DirectML trên máy này.
 
 ### Fixed
+- Ẩn cửa sổ console của tiến trình FFmpeg khi OCR trích xuất frame trên Windows.
 - Nạp các cặp xưng hô tường minh từ genre profile vào graph cho prompt và QA; cache dịch cảnh nay thay đổi theo prompt/preset để không tái dùng kết quả cũ khi đổi quy tắc.
 - Tạo thư mục cha cho mux stamp kể cả khi không cần stretch video, tránh báo pipeline thất bại sau khi MKV đã được mux.
 - Chuyển thanh tiến trình sang cập nhật chunk MDX-Net thực tế; chỉ dùng spinner cho công đoạn chưa có tổng số bước xác định.

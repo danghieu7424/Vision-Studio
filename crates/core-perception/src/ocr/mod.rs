@@ -82,15 +82,23 @@ fn ffmpeg_command() -> Command {
     } else {
         "ffmpeg"
     };
+    let mut command = Command::new("ffmpeg");
     if let Some(root) = std::env::var_os("FFMPEG_DIR") {
         let root = PathBuf::from(root);
         for path in [root.join("bin").join(executable), root.join(executable)] {
             if path.is_file() {
-                return Command::new(path);
+                command = Command::new(path);
+                break;
             }
         }
     }
-    Command::new("ffmpeg")
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
 }
 
 impl OcrExtractionOutput {
